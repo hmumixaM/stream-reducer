@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { nonItemUrlError, normalizeUrl, resolveBilibiliPlaybackUrl } from "./url";
+import { nonItemUrlError, normalizeUrl, resolveMediaPlaybackUrl } from "./url";
 
 describe("normalizeUrl", () => {
   it("canonicalizes YouTube watch URLs for dedup", () => {
@@ -22,7 +22,7 @@ describe("normalizeUrl", () => {
   });
 });
 
-describe("resolveBilibiliPlaybackUrl", () => {
+describe("resolveMediaPlaybackUrl", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("resolves relative and cross-domain redirects to a Bilibili playback URL", async () => {
@@ -34,7 +34,7 @@ describe("resolveBilibiliPlaybackUrl", () => {
     vi.stubGlobal("fetch", fetch);
 
     expect(nonItemUrlError(shortUrl)).toBeNull();
-    await expect(resolveBilibiliPlaybackUrl(shortUrl)).resolves.toBe("https://www.bilibili.com/video/BV1ZH11z9EWf");
+    await expect(resolveMediaPlaybackUrl(shortUrl)).resolves.toBe("https://www.bilibili.com/video/BV1ZH11z9EWf");
     expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
       shortUrl, "https://share.example/next", "https://another.example/next",
     ]);
@@ -42,8 +42,27 @@ describe("resolveBilibiliPlaybackUrl", () => {
   });
 
   it.each([
+    ["https://youtu.be/5_D-Vp58UtM?si=tracking", "https://www.youtube.com/watch?v=5_D-Vp58UtM"],
+    ["https://m.youtube.com/watch?v=5_D-Vp58UtM&list=PLexample", "https://www.youtube.com/watch?v=5_D-Vp58UtM"],
+    ["https://www.youtube.com/live/5_D-Vp58UtM", "https://www.youtube.com/watch?v=5_D-Vp58UtM"],
+    ["https://www.youtube-nocookie.com/embed/5_D-Vp58UtM", "https://www.youtube.com/watch?v=5_D-Vp58UtM"],
+    ["https://www.youtube.com/shorts/5_D-Vp58UtM", "https://www.youtube.com/watch?v=5_D-Vp58UtM"],
+    ["https://podcasts.apple.com/us/podcast/show/id123?i=456&si=tracking", "https://podcasts.apple.com/us/podcast/show/id123?i=456"],
+    ["https://www.xiaoyuzhoufm.com/episode/5e280fad418a84a0461fb3ed?utm_source=share", "https://www.xiaoyuzhoufm.com/episode/5e280fad418a84a0461fb3ed"],
+  ])("normalizes playback destination %s without requesting it", async (destination, expected) => {
+    const fetch = vi.fn().mockResolvedValue(Response.redirect(destination));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(resolveMediaPlaybackUrl("https://share.example/episode")).resolves.toBe(expected);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
     "https://bilibili.com.example.org/video/BV1ZH11z9EWf",
     "https://space.bilibili.com/19954576",
+    "https://www.youtube.com/playlist?list=PLexample&v=5_D-Vp58UtM",
+    "https://www.youtube.com/@creator",
+    "https://podcasts.apple.com/us/podcast/show/id123",
     "https://audio.example/episode.mp3",
   ])("keeps the original URL when %s is the end of the chain", async (destination) => {
     const shortUrl = "https://share.example/example";
@@ -52,7 +71,7 @@ describe("resolveBilibiliPlaybackUrl", () => {
       .mockResolvedValueOnce(new Response(null));
     vi.stubGlobal("fetch", fetch);
 
-    await expect(resolveBilibiliPlaybackUrl(shortUrl)).resolves.toBe(shortUrl);
+    await expect(resolveMediaPlaybackUrl(shortUrl)).resolves.toBe(shortUrl);
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
@@ -61,7 +80,7 @@ describe("resolveBilibiliPlaybackUrl", () => {
     vi.stubGlobal("fetch", fetch);
     const url = "https://www.bilibili.com/video/BV1ZH11z9EWf";
 
-    await expect(resolveBilibiliPlaybackUrl(url)).resolves.toBe(url);
+    await expect(resolveMediaPlaybackUrl(url)).resolves.toBe(url);
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -69,7 +88,7 @@ describe("resolveBilibiliPlaybackUrl", () => {
     vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("request timed out")));
     const url = "https://episodes.example/episode";
 
-    await expect(resolveBilibiliPlaybackUrl(url)).resolves.toBe(url);
+    await expect(resolveMediaPlaybackUrl(url)).resolves.toBe(url);
   });
 
   it("stops before following a redirect to a private address", async () => {
@@ -77,7 +96,7 @@ describe("resolveBilibiliPlaybackUrl", () => {
     const fetch = vi.fn().mockResolvedValue(Response.redirect("http://127.0.0.1/"));
     vi.stubGlobal("fetch", fetch);
 
-    await expect(resolveBilibiliPlaybackUrl(url)).resolves.toBe(url);
+    await expect(resolveMediaPlaybackUrl(url)).resolves.toBe(url);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -86,7 +105,7 @@ describe("resolveBilibiliPlaybackUrl", () => {
     const fetch = vi.fn().mockResolvedValue(Response.redirect(shortUrl));
     vi.stubGlobal("fetch", fetch);
 
-    await expect(resolveBilibiliPlaybackUrl(shortUrl)).resolves.toBe(shortUrl);
+    await expect(resolveMediaPlaybackUrl(shortUrl)).resolves.toBe(shortUrl);
     expect(fetch).toHaveBeenCalledTimes(4);
   });
 });
@@ -106,6 +125,7 @@ describe("nonItemUrlError", () => {
   it("keeps accepting single episodes", () => {
     expect(nonItemUrlError("https://www.bilibili.com/video/BV1abcdefgh")).toBeNull();
     expect(nonItemUrlError("https://www.youtube.com/watch?v=abc123")).toBeNull();
+    expect(nonItemUrlError("https://www.youtube.com/live/5_D-Vp58UtM")).toBeNull();
     expect(nonItemUrlError("https://www.xiaoyuzhoufm.com/episode/abc")).toBeNull();
   });
 });

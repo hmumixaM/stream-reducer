@@ -1,5 +1,4 @@
-// Platform detection and URL canonicalization for Worker ingest. Bilibili
-// share links are expanded before the container receives the playback URL.
+// Platform detection, share redirects and URL canonicalization for Worker ingest.
 
 import { isBilibiliListUrl } from "./bilibili";
 
@@ -21,6 +20,7 @@ const TRACKING_PARAMS = new Set([
 
 const BV_RE = /BV[0-9A-Za-z]{8,}/;
 const BILIBILI_VIDEO_PATH = /^\/video\/(BV[0-9A-Za-z]{8,}|av\d+)\/?$/;
+const YOUTUBE_VIDEO_PATH = /^\/(?:shorts|embed|live)\/([\w-]+)\/?$/;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 function isHostOrSubdomain(hostname: string, domain: string): boolean {
@@ -71,7 +71,7 @@ export function normalizeUrl(rawUrl: string): string {
     } else if (parsed.pathname.includes("/embed/")) {
       vid = parsed.pathname.split("/embed/")[1].split("/")[0];
     } else {
-      vid = parsed.searchParams.get("v") || "";
+      vid = YOUTUBE_VIDEO_PATH.exec(parsed.pathname)?.[1] || parsed.searchParams.get("v") || "";
     }
     if (vid) return `https://www.youtube.com/watch?v=${vid}`;
   }
@@ -89,6 +89,31 @@ export function normalizeUrl(rawUrl: string): string {
   return `${parsed.origin}${parsed.pathname}${qs ? `?${qs}` : ""}`;
 }
 
+function redirectedPlaybackUrl(url: URL): string | null {
+  const path = url.pathname;
+  switch (detectPlatform(url.href)) {
+    case "youtube": {
+      const shortHost = isHostOrSubdomain(url.hostname, "youtu.be");
+      const videoPath = shortHost ? /^\/([\w-]+)\/?$/ : YOUTUBE_VIDEO_PATH;
+      const id = !shortHost && /^\/watch\/?$/.test(path)
+        ? url.searchParams.get("v")
+        : videoPath.exec(path)?.[1];
+      return id && /^[\w-]{11}$/.test(id) ? normalizeUrl(url.href) : null;
+    }
+    case "bilibili": {
+      const video = BILIBILI_VIDEO_PATH.exec(path);
+      return video ? `https://www.bilibili.com/video/${video[1]}` : null;
+    }
+    case "apple_podcast":
+      return /^\/(?:[^/]+\/)?podcast\/(?:[^/]+\/)?id\d+\/?$/.test(path) &&
+        /^\d+$/.test(url.searchParams.get("i") ?? "") ? normalizeUrl(url.href) : null;
+    case "xiaoyuzhou":
+      return /^\/episode\/[0-9a-f]{24}\/?$/.test(path) ? normalizeUrl(url.href) : null;
+    default:
+      return null;
+  }
+}
+
 function canProbeRedirect(url: URL): boolean {
   const host = url.hostname.replace(/\.$/, "");
   return (url.protocol === "https:" || url.protocol === "http:") &&
@@ -97,8 +122,8 @@ function canProbeRedirect(url: URL): boolean {
 }
 
 // Try redirects for URLs without a recognized platform. Stop when a Location
-// identifies a video so only the Bilibili adapter requests its playback page.
-export async function resolveBilibiliPlaybackUrl(rawUrl: string): Promise<string> {
+// identifies a single video or episode, leaving its page to the source adapter.
+export async function resolveMediaPlaybackUrl(rawUrl: string): Promise<string> {
   try {
     let url = new URL(rawUrl.trim());
     if (detectPlatform(url.href) !== "rss") return rawUrl;
@@ -112,13 +137,8 @@ export async function resolveBilibiliPlaybackUrl(rawUrl: string): Promise<string
 
       url = new URL(location, url);
       if (!canProbeRedirect(url)) break;
-      const platform = detectPlatform(url.href);
-      if (platform === "bilibili") {
-        const video = BILIBILI_VIDEO_PATH.exec(url.pathname);
-        if (video) return `https://www.bilibili.com/video/${video[1]}`;
-      } else if (platform !== "rss") {
-        break;
-      }
+      const playbackUrl = redirectedPlaybackUrl(url);
+      if (playbackUrl) return playbackUrl;
     }
   } catch {
     // The original URL still belongs to the regular ingest path.
@@ -170,7 +190,7 @@ export function nonItemUrlError(rawUrl: string): string | null {
     if (host.endsWith("youtu.be")) {
       return path.replace(/^\/+/, "") ? null : "Missing YouTube video id.";
     }
-    if (path.includes("/shorts/") || path.includes("/embed/")) return null;
+    if (path.includes("/shorts/") || path.includes("/embed/") || YOUTUBE_VIDEO_PATH.test(path)) return null;
     if (path.includes("/watch")) {
       return parsed.searchParams.get("v") ? null : "Missing YouTube video id.";
     }

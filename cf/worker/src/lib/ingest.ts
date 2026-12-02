@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import { first, upsertItem, type ItemRow } from "../db";
 import { linkChannelItem } from "./channels";
 import { attachItemChannelBestEffort, linkItemFeed } from "./itemChannel";
-import { detectPlatform, normalizeUrl, resolveBilibiliPlaybackUrl } from "./url";
+import { detectPlatform, normalizeUrl, resolveMediaPlaybackUrl } from "./url";
 import { priorityScore } from "./priority";
 import { parseBilibiliUrl, fetchBilibiliEntries } from "./bilibili";
 
@@ -190,7 +190,7 @@ export async function addUrlToLibrary(
   rawUrl: string,
   opts: AddOptions = {},
 ): Promise<AddResult | null> {
-  const resolvedUrl = opts.resolvePlaybackUrl === false ? rawUrl : await resolveBilibiliPlaybackUrl(rawUrl);
+  const resolvedUrl = opts.resolvePlaybackUrl === false ? rawUrl : await resolveMediaPlaybackUrl(rawUrl);
   const url = normalizeUrl(resolvedUrl);
   if (!url) return null;
   const platform = resolvedUrl === rawUrl && opts.platform ? opts.platform : detectPlatform(url);

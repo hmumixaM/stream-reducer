@@ -7,7 +7,7 @@ import {
 } from "../lib/channels";
 import { isoNow } from "../lib/crypto";
 import { addUrlToLibrary } from "../lib/ingest";
-import { detectPlatform, resolveBilibiliPlaybackUrl } from "../lib/url";
+import { detectPlatform, resolveMediaPlaybackUrl } from "../lib/url";
 import { fetchFeed, resolveFeedUrl, type FeedEntry } from "../lib/feed";
 import { errorMessage, isTransientCapacity } from "./transient";
 
@@ -34,7 +34,7 @@ type PollSubscriptionRow = ChannelFollowRow & {
 // Pick the best processing URL + platform for a feed entry (prefer a supported
 // video page over a raw audio enclosure for richer metadata / native captions).
 async function entryUrl(entry: FeedEntry) {
-  const link = entry.link && !entry.audio ? await resolveBilibiliPlaybackUrl(entry.link) : entry.link;
+  const link = entry.link && !entry.audio ? await resolveMediaPlaybackUrl(entry.link) : entry.link;
   if (link) {
     const p = detectPlatform(link);
     // Prefer a supported episode/video page over the raw audio enclosure: it

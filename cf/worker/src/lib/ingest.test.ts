@@ -173,24 +173,38 @@ describe("channel-aware ingest", () => {
     expect(mocks.linkChannelItem).toHaveBeenCalledWith(env, 44, 19);
   });
 
-  it.each(["done", "queued"])("ingests a share link as a Bilibili video when the item is %s", async (status) => {
+  it.each([
+    {
+      status: "done",
+      platform: "bilibili",
+      externalId: "BV1ZH11z9EWf",
+      target: "https://www.bilibili.com/video/BV1ZH11z9EWf?share_source=COPY",
+      canonicalUrl: "https://www.bilibili.com/video/BV1ZH11z9EWf",
+    },
+    {
+      status: "queued",
+      platform: "youtube",
+      externalId: "5_D-Vp58UtM",
+      target: "https://youtu.be/5_D-Vp58UtM?si=share",
+      canonicalUrl: "https://www.youtube.com/watch?v=5_D-Vp58UtM",
+    },
+  ])("ingests a share link as $platform when the item is $status", async ({ status, platform, externalId, target, canonicalUrl }) => {
     const { env, sends } = fakeEnv();
-    const shortUrl = "https://share.example/LP6XffW";
-    const canonicalUrl = "https://www.bilibili.com/video/BV1ZH11z9EWf";
-    const video = { ...item, source_url: canonicalUrl, platform: "bilibili", status };
+    const shortUrl = "https://share.example/episode";
+    const video = { ...item, source_url: canonicalUrl, platform, status };
     const created = status === "queued";
-    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.redirect(`${canonicalUrl}?share_source=COPY`)));
-    mocks.fetchMetadata.mockResolvedValue({ external_id: "BV1ZH11z9EWf" });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.redirect(target)));
+    mocks.fetchMetadata.mockResolvedValue({ external_id: externalId });
     mocks.upsertItem.mockResolvedValue({ item: video, created });
     mockAddQueries(video);
 
     await expect(addUrlToLibrary(env, 11, shortUrl, { platform: "rss" }))
       .resolves.toMatchObject({ item: video, created });
-    expect(mocks.fetchMetadata).toHaveBeenCalledWith(env, canonicalUrl, "bilibili");
+    expect(mocks.fetchMetadata).toHaveBeenCalledWith(env, canonicalUrl, platform);
     expect(mocks.upsertItem).toHaveBeenCalledWith(env, expect.objectContaining({
       source_url: canonicalUrl,
-      platform: "bilibili",
-      external_id: "BV1ZH11z9EWf",
+      platform,
+      external_id: externalId,
     }));
     expect(sends).toEqual(created ? [{ kind: "process", item_id: video.id }] : []);
   });
