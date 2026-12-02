@@ -5,7 +5,7 @@ import { requireAuth, resolveUser } from "../auth";
 import { all, first, type ItemRow, type UserItemRow } from "../db";
 import { toItemRead } from "../lib/serialize";
 import { addUrlToLibrary, expandPlaylistUrls, recomputePriority } from "../lib/ingest";
-import { splitUrls, nonItemUrlError } from "../lib/url";
+import { splitUrls, nonItemUrlError, resolveBilibiliShortUrl } from "../lib/url";
 import { readJson } from "../lib/request";
 import { includeSummaryDescription } from "../lib/summaryDescription";
 import { isInfographicContentReady } from "../lib/autoInfographic";
@@ -268,9 +268,20 @@ itemsRoutes.post("/library", requireAuth, async (c) => {
     );
   }
 
+  // Resolve all short links before saving any of the batch.
+  const resolvedUrls: string[] = [];
+  for (const url of urls) {
+    try {
+      resolvedUrls.push(await resolveBilibiliShortUrl(url));
+    } catch (err) {
+      const error = err instanceof Error ? err.message : String(err);
+      return c.json({ error, invalid: [{ url, error }] }, 422);
+    }
+  }
+
   const userId = c.get("user").id;
   const created: ReturnType<typeof toItemRead>[] = [];
-  for (const url of urls) {
+  for (const url of resolvedUrls) {
     const addResult = await addUrlToLibrary(c.env, userId, url, { folderId: body.folder_id ?? null });
     if (addResult) created.push(toItemRead(addResult.item));
   }

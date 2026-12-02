@@ -7,7 +7,7 @@ import {
 } from "../lib/channels";
 import { isoNow } from "../lib/crypto";
 import { addUrlToLibrary } from "../lib/ingest";
-import { detectPlatform } from "../lib/url";
+import { detectPlatform, resolveBilibiliShortUrl } from "../lib/url";
 import { fetchFeed, resolveFeedUrl, type FeedEntry } from "../lib/feed";
 import { errorMessage, isTransientCapacity } from "./transient";
 
@@ -76,7 +76,7 @@ async function sourceMetadata(env: Env, url: string, platform: string) {
   if (!SOURCE_FACT_PLATFORMS.has(platform)) return null;
   try {
     const { fetchMetadata } = await import("./container");
-    return await fetchMetadata(env, url, platform);
+    return await fetchMetadata(env, await resolveBilibiliShortUrl(url), platform);
   } catch (err) {
     // An unresolved entry is kept: a flaky lookup must not silently drop
     // episodes a channel really published.

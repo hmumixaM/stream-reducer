@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import { first, upsertItem, type ItemRow } from "../db";
 import { linkChannelItem } from "./channels";
 import { attachItemChannelBestEffort, linkItemFeed } from "./itemChannel";
-import { detectPlatform, normalizeUrl } from "./url";
+import { detectPlatform, normalizeUrl, resolveBilibiliShortUrl } from "./url";
 import { priorityScore } from "./priority";
 import { parseBilibiliUrl, fetchBilibiliEntries } from "./bilibili";
 
@@ -188,9 +188,10 @@ export async function addUrlToLibrary(
   rawUrl: string,
   opts: AddOptions = {},
 ): Promise<AddResult | null> {
-  const url = normalizeUrl(rawUrl);
+  const resolvedUrl = await resolveBilibiliShortUrl(rawUrl);
+  const url = normalizeUrl(resolvedUrl);
   if (!url) return null;
-  const platform = opts.platform || detectPlatform(url);
+  const platform = resolvedUrl === rawUrl && opts.platform ? opts.platform : detectPlatform(url);
   let metadata: ItemMetadata | null = null;
   // Only prefetch metadata for MANUAL adds. Subscription adds already carry the
   // feed's metadata (title/description/thumbnail/duration via opts.meta), so the
