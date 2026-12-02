@@ -7,7 +7,7 @@ import {
 } from "../lib/channels";
 import { isoNow } from "../lib/crypto";
 import { addUrlToLibrary } from "../lib/ingest";
-import { detectPlatform } from "../lib/url";
+import { detectPlatform, resolveMediaPlaybackUrl } from "../lib/url";
 import { fetchFeed, resolveFeedUrl, type FeedEntry } from "../lib/feed";
 import { errorMessage, isTransientCapacity } from "./transient";
 
@@ -33,19 +33,17 @@ type PollSubscriptionRow = ChannelFollowRow & {
 
 // Pick the best processing URL + platform for a feed entry (prefer a supported
 // video page over a raw audio enclosure for richer metadata / native captions).
-function entryUrl(entry: FeedEntry): { url: string | null; platform: string } {
-  if (entry.link) {
-    const p = detectPlatform(entry.link);
-    // Prefer a supported episode/video page over the raw audio enclosure: it
-    // carries far richer metadata than the bare media file. In particular a
-    // Xiaoyuzhou episode page exposes the FULL show notes (chapters, reference
-    // links), whereas the RSS bridge's <description> is just the short intro.
-    if (p === "youtube" || p === "bilibili" || p === "xiaoyuzhou") {
-      return { url: entry.link, platform: p };
-    }
+async function entryUrl(entry: FeedEntry) {
+  const link = entry.link && entry.link !== entry.audio
+    ? await resolveMediaPlaybackUrl(entry.link)
+    : entry.link;
+  const platform = link ? detectPlatform(link) : "rss";
+  // Xiaoyuzhou episode pages, in particular, carry full show notes even when
+  // the RSS bridge includes only a short description.
+  if (entry.audio && platform !== "youtube" && platform !== "bilibili" && platform !== "xiaoyuzhou") {
+    return { url: entry.audio, platform: "rss" };
   }
-  if (entry.audio) return { url: entry.audio, platform: "rss" };
-  return { url: entry.link, platform: entry.link ? detectPlatform(entry.link) : "rss" };
+  return { url: link, platform };
 }
 
 // YouTube channel feeds carry no duration, so read it from the watch page.
@@ -101,7 +99,7 @@ async function entryFacts(
   let durationS = entry.duration_s ?? null;
   const published = entry.published ?? null;
   if (durationS == null && platform === "youtube") {
-    durationS = await youtubeDuration(entry.link);
+    durationS = await youtubeDuration(url);
   }
   if ((durationS == null || published == null) && url) {
     const metadata = await sourceMetadata(env, url, platform);
@@ -294,8 +292,13 @@ async function recordEmptyPoll(env: Env, subId: number): Promise<void> {
     .run();
 }
 
+interface PollBatchEntry {
+  entry: FeedEntry;
+  source: Awaited<ReturnType<typeof entryUrl>>;
+}
+
 interface PollBatch {
-  entries: FeedEntry[];
+  entries: PollBatchEntry[];
   nextSeenGuid: string | null;
 }
 
@@ -319,11 +322,12 @@ async function selectPollBatch(
   // is read newest first and each candidate is resolved at the source until one
   // falls outside the window.
   const undated = inWindow.length > 0 && inWindow.every((entry) => !entry.published);
-  const batch: FeedEntry[] = [];
+  const batch: PollBatchEntry[] = [];
   let lookups = 0;
   let leftover = false;
   let unresolved = false;
   for (const entry of undated ? inWindow : inWindow.slice().reverse()) {
+    let source: PollBatchEntry["source"] | undefined;
     let facts: EntryFacts = {
       durationS: entry.duration_s ?? null,
       published: entry.published ?? null,
@@ -332,8 +336,8 @@ async function selectPollBatch(
       && lookups < MAX_SOURCE_LOOKUPS;
     if (looked) {
       lookups++;
-      const { url, platform } = entryUrl(entry);
-      facts = await entryFacts(env, entry, platform, url);
+      source = await entryUrl(entry);
+      facts = await entryFacts(env, entry, source.platform, source.url);
     }
     if (undated) {
       // Nothing to go on: the entry can be neither windowed nor measured. A
@@ -351,7 +355,7 @@ async function selectPollBatch(
       leftover = true;
       break;
     }
-    batch.push(entry);
+    batch.push({ entry, source: source ?? await entryUrl(entry) });
   }
 
   // An undated feed has had everything the window could contain considered, so
@@ -366,7 +370,7 @@ async function selectPollBatch(
     };
   }
   const nextSeenGuid = leftover
-    ? batch[batch.length - 1]?.guid ?? null
+    ? batch[batch.length - 1]?.entry.guid ?? null
     : entries[0]?.guid ?? null;
 
   return { entries: batch, nextSeenGuid };
@@ -376,7 +380,7 @@ async function enqueueSubscriptionBatch(
   env: Env,
   sub: PollSubscriptionRow,
   feedTitle: string | null,
-  entries: FeedEntry[],
+  entries: PollBatchEntry[],
 ): Promise<{
   enqueued: number;
   nextSeenGuid: string | null;
@@ -386,8 +390,7 @@ async function enqueueSubscriptionBatch(
   const feedUrl = sub.channel_feed_url ?? sub.feed_url;
   let enqueued = 0;
   let nextSeenGuid = sub.last_seen_guid;
-  for (const entry of entries) {
-    const { url, platform } = entryUrl(entry);
+  for (const { entry, source: { url, platform } } of entries) {
     if (!url) {
       nextSeenGuid = entry.guid ?? nextSeenGuid;
       continue;
@@ -395,8 +398,11 @@ async function enqueueSubscriptionBatch(
     try {
       const addResult = await addUrlToLibrary(env, sub.user_id, url, {
         title: entry.title,
-        external_id: entry.guid,
+        // A feed GUID tracks the cursor; a resolved media target uses its URL
+        // as the dedup key so a reused GUID cannot select a different video.
+        external_id: url === entry.link || url === entry.audio ? entry.guid : null,
         platform,
+        resolvePlaybackUrl: false,
         folderId: sub.folder_id ?? null,
         subscriptionId: sub.id,
         feedUrl,

@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import { first, upsertItem, type ItemRow } from "../db";
 import { linkChannelItem } from "./channels";
 import { attachItemChannelBestEffort, linkItemFeed } from "./itemChannel";
-import { detectPlatform, normalizeUrl } from "./url";
+import { detectPlatform, normalizeUrl, resolveMediaPlaybackUrl } from "./url";
 import { priorityScore } from "./priority";
 import { parseBilibiliUrl, fetchBilibiliEntries } from "./bilibili";
 
@@ -168,6 +168,8 @@ export interface AddOptions {
   title?: string | null;
   external_id?: string | null;
   platform?: string;
+  // Feed polling already selects its processing URL, including any redirects.
+  resolvePlaybackUrl?: boolean;
   folderId?: number | null;
   subscriptionId?: number | null;
   // Feed/channel URL this item was ingested from (e.g. a subscription poll).
@@ -188,9 +190,10 @@ export async function addUrlToLibrary(
   rawUrl: string,
   opts: AddOptions = {},
 ): Promise<AddResult | null> {
-  const url = normalizeUrl(rawUrl);
+  const resolvedUrl = opts.resolvePlaybackUrl === false ? rawUrl : await resolveMediaPlaybackUrl(rawUrl);
+  let url = normalizeUrl(resolvedUrl);
   if (!url) return null;
-  const platform = opts.platform || detectPlatform(url);
+  let platform = resolvedUrl === rawUrl && opts.platform ? opts.platform : detectPlatform(url);
   let metadata: ItemMetadata | null = null;
   // Only prefetch metadata for MANUAL adds. Subscription adds already carry the
   // feed's metadata (title/description/thumbnail/duration via opts.meta), so the
@@ -205,6 +208,14 @@ export async function addUrlToLibrary(
     } catch (err) {
       console.warn("metadata prefetch failed", { url, err: String(err) });
     }
+  }
+
+  // The container can still recognize a Bilibili video if the Worker's
+  // redirect request failed. Its generic RSS adapter never supplies a BV ID.
+  const extractedId = metadata?.external_id;
+  if (platform === "rss" && extractedId && /^BV[0-9A-Za-z]{8,}$/.test(extractedId)) {
+    url = `https://www.bilibili.com/video/${extractedId}`;
+    platform = "bilibili";
   }
 
   const { item, created } = await upsertItem(env, {

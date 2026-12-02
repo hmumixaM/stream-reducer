@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../env";
 
 const mocks = vi.hoisted(() => ({
@@ -72,17 +72,19 @@ const item = {
   view_count: 100,
 };
 
-function mockAddQueries() {
+function mockAddQueries(refreshedItem = item) {
   mocks.first
     .mockResolvedValueOnce(null) // no existing user_item
     .mockResolvedValueOnce({ n: 1 }) // request_count
     .mockResolvedValueOnce({ n: 0 }) // interest_count
     .mockResolvedValueOnce({ n: 2 }) // subscriber_demand
     .mockResolvedValueOnce({ view_count: 100 })
-    .mockResolvedValueOnce(item); // refreshed item
+    .mockResolvedValueOnce(refreshedItem);
 }
 
 describe("channel-aware ingest", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.upsertItem.mockResolvedValue({ item, created: true });
@@ -169,6 +171,61 @@ describe("channel-aware ingest", () => {
     expect(mocks.fetchMetadata).not.toHaveBeenCalled();
     expect(mocks.upsertChannel).not.toHaveBeenCalled();
     expect(mocks.linkChannelItem).toHaveBeenCalledWith(env, 44, 19);
+  });
+
+  it.each([
+    {
+      status: "done",
+      platform: "bilibili",
+      externalId: "BV1ZH11z9EWf",
+      target: "https://www.bilibili.com/video/BV1ZH11z9EWf?share_source=COPY",
+      canonicalUrl: "https://www.bilibili.com/video/BV1ZH11z9EWf",
+    },
+    {
+      status: "queued",
+      platform: "youtube",
+      externalId: "5_D-Vp58UtM",
+      target: "https://youtu.be/5_D-Vp58UtM?si=share",
+      canonicalUrl: "https://www.youtube.com/watch?v=5_D-Vp58UtM",
+    },
+  ])("ingests a share link as $platform when the item is $status", async ({ status, platform, externalId, target, canonicalUrl }) => {
+    const { env, sends } = fakeEnv();
+    const shortUrl = "https://share.example/episode";
+    const video = { ...item, source_url: canonicalUrl, platform, status };
+    const created = status === "queued";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.redirect(target)));
+    mocks.fetchMetadata.mockResolvedValue({ external_id: externalId });
+    mocks.upsertItem.mockResolvedValue({ item: video, created });
+    mockAddQueries(video);
+
+    await expect(addUrlToLibrary(env, 11, shortUrl, { platform: "rss" }))
+      .resolves.toMatchObject({ item: video, created });
+    expect(mocks.fetchMetadata).toHaveBeenCalledWith(env, canonicalUrl, platform);
+    expect(mocks.upsertItem).toHaveBeenCalledWith(env, expect.objectContaining({
+      source_url: canonicalUrl,
+      platform,
+      external_id: externalId,
+    }));
+    expect(sends).toEqual(created ? [{ kind: "process", item_id: video.id }] : []);
+  });
+
+  it("reuses a Bilibili item if the container recovers its identity after a failed probe", async () => {
+    const { env, sends } = fakeEnv();
+    const shortUrl = "https://b23.tv/LP6XffW";
+    const canonicalUrl = "https://www.bilibili.com/video/BV1ZH11z9EWf";
+    const video = { ...item, source_url: canonicalUrl, platform: "bilibili" };
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("request timed out")));
+    mocks.fetchMetadata.mockResolvedValue({ external_id: "BV1ZH11z9EWf" });
+    mocks.upsertItem.mockResolvedValue({ item: video, created: false });
+    mockAddQueries(video);
+
+    await expect(addUrlToLibrary(env, 11, shortUrl)).resolves.toMatchObject({ item: video, created: false });
+    expect(mocks.upsertItem).toHaveBeenCalledWith(env, expect.objectContaining({
+      source_url: canonicalUrl,
+      platform: "bilibili",
+      external_id: "BV1ZH11z9EWf",
+    }));
+    expect(sends).toEqual([]);
   });
 
   it("counts distinct followers across channel and legacy feed links", async () => {
