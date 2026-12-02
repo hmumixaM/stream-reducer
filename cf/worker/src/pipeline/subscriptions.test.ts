@@ -118,6 +118,7 @@ describe("subscription channel polling", () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(async () => new Response(null)));
     mocks.fetchFeed.mockResolvedValue(feed);
     mocks.resolveFeedUrl.mockImplementation(async (url: string) => url);
     mocks.addUrlToLibrary.mockResolvedValue({ item: { id: 19 } });
@@ -125,7 +126,7 @@ describe("subscription channel polling", () => {
   });
 
   it("uses a migrated channel feed and passes its channel through ingest", async () => {
-    const fetch = vi.fn();
+    const fetch = vi.fn().mockResolvedValue(new Response(null));
     vi.stubGlobal("fetch", fetch);
     const { env, queries } = fakeEnv(subscription({
       channel_id: 5,
@@ -136,7 +137,7 @@ describe("subscription channel polling", () => {
     await expect(pollSubscription(env, 7)).resolves.toBe(1);
 
     expect(mocks.fetchFeed).toHaveBeenCalledWith(env, "https://canonical.example/feed.xml");
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([feed.entries[0].link]);
     expect(mocks.addUrlToLibrary).toHaveBeenCalledWith(
       env,
       11,
@@ -260,7 +261,7 @@ describe("subscription channel polling", () => {
     expect(mocks.addUrlToLibrary.mock.calls[0][2]).toBe("https://www.bilibili.com/video/BV1full");
   });
 
-  it("resolves an undated video link once for metadata and ingest", async () => {
+  it("prefers the resolved video over the audio enclosure and keeps the GUID for polling", async () => {
     const { env } = fakeEnv(subscription());
     const playbackUrl = "https://www.bilibili.com/video/BV1ZH11z9EWf";
     const fetch = vi.fn().mockResolvedValue(Response.redirect(playbackUrl));
@@ -270,8 +271,8 @@ describe("subscription channel polling", () => {
       entries: [{
         title: null,
         link: "https://share.example/v/LP6XffW",
-        guid: "video-id",
-        audio: null,
+        guid: "old-video-id",
+        audio: feed.entries[0].audio,
         published: null,
       }],
     });
@@ -283,7 +284,29 @@ describe("subscription channel polling", () => {
     expect(mocks.fetchMetadata).toHaveBeenCalledWith(env, playbackUrl, "bilibili");
     expect(mocks.addUrlToLibrary).toHaveBeenCalledWith(env, 11, playbackUrl, expect.objectContaining({
       platform: "bilibili",
+      external_id: null,
       resolvePlaybackUrl: false,
+    }));
+  });
+
+  it("checks the resolved YouTube video's duration before advancing the feed", async () => {
+    const { env } = fakeEnv(subscription());
+    const playbackUrl = "https://www.youtube.com/watch?v=5_D-Vp58UtM";
+    const link = "https://share.example/episode?v=OldVideo123";
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.redirect(playbackUrl))
+      .mockResolvedValueOnce(new Response('{"lengthSeconds":"700"}'));
+    vi.stubGlobal("fetch", fetch);
+    mocks.fetchFeed.mockResolvedValue({
+      entries: [{ ...feed.entries[0], link, guid: "OldVideo123", duration_s: null }],
+    });
+
+    await expect(pollSubscription(env, 7)).resolves.toBe(1);
+
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([link, playbackUrl]);
+    expect(mocks.addUrlToLibrary).toHaveBeenCalledWith(env, 11, playbackUrl, expect.objectContaining({
+      platform: "youtube",
+      external_id: null,
     }));
   });
 

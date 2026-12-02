@@ -19,7 +19,7 @@ const TRACKING_PARAMS = new Set([
 ]);
 
 const BV_RE = /BV[0-9A-Za-z]{8,}/;
-const BILIBILI_VIDEO_PATH = /^\/video\/(BV[0-9A-Za-z]{8,}|av\d+)\/?$/;
+const BILIBILI_VIDEO_PATH = /^\/video\/(?:BV[0-9A-Za-z]{8,}|av\d+)\/?$/;
 const YOUTUBE_VIDEO_PATH = /^\/(?:shorts|embed|live)\/([\w-]+)\/?$/;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
@@ -100,10 +100,8 @@ function redirectedPlaybackUrl(url: URL): string | null {
         : videoPath.exec(path)?.[1];
       return id && /^[\w-]{11}$/.test(id) ? normalizeUrl(url.href) : null;
     }
-    case "bilibili": {
-      const video = BILIBILI_VIDEO_PATH.exec(path);
-      return video ? `https://www.bilibili.com/video/${video[1]}` : null;
-    }
+    case "bilibili":
+      return BILIBILI_VIDEO_PATH.test(path) ? normalizeUrl(url.href) : null;
     case "apple_podcast":
       return /^\/(?:[^/]+\/)?podcast\/(?:[^/]+\/)?id\d+\/?$/.test(path) &&
         /^\d+$/.test(url.searchParams.get("i") ?? "") ? normalizeUrl(url.href) : null;

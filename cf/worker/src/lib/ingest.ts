@@ -191,9 +191,9 @@ export async function addUrlToLibrary(
   opts: AddOptions = {},
 ): Promise<AddResult | null> {
   const resolvedUrl = opts.resolvePlaybackUrl === false ? rawUrl : await resolveMediaPlaybackUrl(rawUrl);
-  const url = normalizeUrl(resolvedUrl);
+  let url = normalizeUrl(resolvedUrl);
   if (!url) return null;
-  const platform = resolvedUrl === rawUrl && opts.platform ? opts.platform : detectPlatform(url);
+  let platform = resolvedUrl === rawUrl && opts.platform ? opts.platform : detectPlatform(url);
   let metadata: ItemMetadata | null = null;
   // Only prefetch metadata for MANUAL adds. Subscription adds already carry the
   // feed's metadata (title/description/thumbnail/duration via opts.meta), so the
@@ -208,6 +208,14 @@ export async function addUrlToLibrary(
     } catch (err) {
       console.warn("metadata prefetch failed", { url, err: String(err) });
     }
+  }
+
+  // The container can still recognize a Bilibili video if the Worker's
+  // redirect request failed. Its generic RSS adapter never supplies a BV ID.
+  const extractedId = metadata?.external_id;
+  if (platform === "rss" && extractedId && /^BV[0-9A-Za-z]{8,}$/.test(extractedId)) {
+    url = `https://www.bilibili.com/video/${extractedId}`;
+    platform = "bilibili";
   }
 
   const { item, created } = await upsertItem(env, {

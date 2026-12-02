@@ -42,6 +42,7 @@ describe("resolveMediaPlaybackUrl", () => {
   });
 
   it.each([
+    ["https://www.bilibili.com/video/av170001?p=2&share_source=COPY", "https://www.bilibili.com/video/av170001?p=2"],
     ["https://youtu.be/5_D-Vp58UtM?si=tracking", "https://www.youtube.com/watch?v=5_D-Vp58UtM"],
     ["https://m.youtube.com/watch?v=5_D-Vp58UtM&list=PLexample", "https://www.youtube.com/watch?v=5_D-Vp58UtM"],
     ["https://www.youtube.com/live/5_D-Vp58UtM", "https://www.youtube.com/watch?v=5_D-Vp58UtM"],

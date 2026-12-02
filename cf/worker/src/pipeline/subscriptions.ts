@@ -34,19 +34,16 @@ type PollSubscriptionRow = ChannelFollowRow & {
 // Pick the best processing URL + platform for a feed entry (prefer a supported
 // video page over a raw audio enclosure for richer metadata / native captions).
 async function entryUrl(entry: FeedEntry) {
-  const link = entry.link && !entry.audio ? await resolveMediaPlaybackUrl(entry.link) : entry.link;
-  if (link) {
-    const p = detectPlatform(link);
-    // Prefer a supported episode/video page over the raw audio enclosure: it
-    // carries far richer metadata than the bare media file. In particular a
-    // Xiaoyuzhou episode page exposes the FULL show notes (chapters, reference
-    // links), whereas the RSS bridge's <description> is just the short intro.
-    if (p === "youtube" || p === "bilibili" || p === "xiaoyuzhou") {
-      return { url: link, platform: p };
-    }
+  const link = entry.link && entry.link !== entry.audio
+    ? await resolveMediaPlaybackUrl(entry.link)
+    : entry.link;
+  const platform = link ? detectPlatform(link) : "rss";
+  // Xiaoyuzhou episode pages, in particular, carry full show notes even when
+  // the RSS bridge includes only a short description.
+  if (entry.audio && platform !== "youtube" && platform !== "bilibili" && platform !== "xiaoyuzhou") {
+    return { url: entry.audio, platform: "rss" };
   }
-  if (entry.audio) return { url: entry.audio, platform: "rss" };
-  return { url: link, platform: link ? detectPlatform(link) : "rss" };
+  return { url: link, platform };
 }
 
 // YouTube channel feeds carry no duration, so read it from the watch page.
@@ -102,7 +99,7 @@ async function entryFacts(
   let durationS = entry.duration_s ?? null;
   const published = entry.published ?? null;
   if (durationS == null && platform === "youtube") {
-    durationS = await youtubeDuration(entry.link);
+    durationS = await youtubeDuration(url);
   }
   if ((durationS == null || published == null) && url) {
     const metadata = await sourceMetadata(env, url, platform);
@@ -401,7 +398,9 @@ async function enqueueSubscriptionBatch(
     try {
       const addResult = await addUrlToLibrary(env, sub.user_id, url, {
         title: entry.title,
-        external_id: entry.guid,
+        // A feed GUID tracks the cursor; a resolved media target uses its URL
+        // as the dedup key so a reused GUID cannot select a different video.
+        external_id: url === entry.link || url === entry.audio ? entry.guid : null,
         platform,
         resolvePlaybackUrl: false,
         folderId: sub.folder_id ?? null,

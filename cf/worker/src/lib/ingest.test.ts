@@ -209,6 +209,25 @@ describe("channel-aware ingest", () => {
     expect(sends).toEqual(created ? [{ kind: "process", item_id: video.id }] : []);
   });
 
+  it("reuses a Bilibili item if the container recovers its identity after a failed probe", async () => {
+    const { env, sends } = fakeEnv();
+    const shortUrl = "https://b23.tv/LP6XffW";
+    const canonicalUrl = "https://www.bilibili.com/video/BV1ZH11z9EWf";
+    const video = { ...item, source_url: canonicalUrl, platform: "bilibili" };
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("request timed out")));
+    mocks.fetchMetadata.mockResolvedValue({ external_id: "BV1ZH11z9EWf" });
+    mocks.upsertItem.mockResolvedValue({ item: video, created: false });
+    mockAddQueries(video);
+
+    await expect(addUrlToLibrary(env, 11, shortUrl)).resolves.toMatchObject({ item: video, created: false });
+    expect(mocks.upsertItem).toHaveBeenCalledWith(env, expect.objectContaining({
+      source_url: canonicalUrl,
+      platform: "bilibili",
+      external_id: "BV1ZH11z9EWf",
+    }));
+    expect(sends).toEqual([]);
+  });
+
   it("counts distinct followers across channel and legacy feed links", async () => {
     const { env, queries } = fakeEnv();
     mocks.first
