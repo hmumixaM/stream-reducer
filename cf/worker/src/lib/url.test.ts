@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { detectPlatform, nonItemUrlError, normalizeUrl, resolveBilibiliShortUrl } from "./url";
+import { nonItemUrlError, normalizeUrl, resolveBilibiliPlaybackUrl } from "./url";
 
 describe("normalizeUrl", () => {
   it("canonicalizes YouTube watch URLs for dedup", () => {
@@ -18,47 +18,75 @@ describe("normalizeUrl", () => {
   });
 
   it("keeps a BV-like short code for redirect resolution", () => {
-    expect(normalizeUrl("https://b23.tv/BV1abcdefgh")).toBe("https://b23.tv/BV1abcdefgh");
+    expect(normalizeUrl("https://share.example/BV1abcdefgh")).toBe("https://share.example/BV1abcdefgh");
   });
 });
 
-describe("resolveBilibiliShortUrl", () => {
+describe("resolveBilibiliPlaybackUrl", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it.each(["bili2233.cn", "b23.tv"])("resolves %s through its redirects", async (host) => {
-    const shortUrl = `https://${host}/example`;
+  it("resolves relative and cross-domain redirects to a Bilibili playback URL", async () => {
+    const shortUrl = "https://share.example/example";
     const fetch = vi.fn()
-      .mockResolvedValueOnce(Response.redirect("https://b23.tv/next", 302))
+      .mockResolvedValueOnce(new Response(null, { status: 302, headers: { location: "/next" } }))
+      .mockResolvedValueOnce(Response.redirect("https://another.example/next", 308))
       .mockResolvedValueOnce(Response.redirect("https://m.bilibili.com/video/BV1ZH11z9EWf/?p=1&share_source=COPY", 307));
     vi.stubGlobal("fetch", fetch);
 
-    expect(detectPlatform(shortUrl)).toBe("bilibili");
     expect(nonItemUrlError(shortUrl)).toBeNull();
-    await expect(resolveBilibiliShortUrl(shortUrl)).resolves.toBe("https://www.bilibili.com/video/BV1ZH11z9EWf");
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(String(fetch.mock.calls[0][0])).toBe(shortUrl);
-    expect(String(fetch.mock.calls[1][0])).toBe("https://b23.tv/next");
+    await expect(resolveBilibiliPlaybackUrl(shortUrl)).resolves.toBe("https://www.bilibili.com/video/BV1ZH11z9EWf");
+    expect(fetch.mock.calls.map(([url]) => String(url))).toEqual([
+      shortUrl, "https://share.example/next", "https://another.example/next",
+    ]);
     expect(fetch.mock.calls[0][1]).toMatchObject({ redirect: "manual" });
   });
 
   it.each([
     "https://bilibili.com.example.org/video/BV1ZH11z9EWf",
     "https://space.bilibili.com/19954576",
-    "https://www.bilibili.com/video/BV1ZH11z9EWf/extra",
-  ])("rejects redirects to %s without requesting that page", async (destination) => {
-    const fetch = vi.fn().mockResolvedValue(Response.redirect(destination));
+    "https://audio.example/episode.mp3",
+  ])("keeps the original URL when %s is the end of the chain", async (destination) => {
+    const shortUrl = "https://share.example/example";
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(Response.redirect(destination))
+      .mockResolvedValueOnce(new Response(null));
     vi.stubGlobal("fetch", fetch);
 
-    await expect(resolveBilibiliShortUrl("https://bili2233.cn/example")).rejects.toThrow("didn't lead to a video");
+    await expect(resolveBilibiliPlaybackUrl(shortUrl)).resolves.toBe(shortUrl);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("avoids an extra request for a direct Bilibili URL", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const url = "https://www.bilibili.com/video/BV1ZH11z9EWf";
+
+    await expect(resolveBilibiliPlaybackUrl(url)).resolves.toBe(url);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("keeps the original URL when the redirect request fails", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("request timed out")));
+    const url = "https://episodes.example/episode";
+
+    await expect(resolveBilibiliPlaybackUrl(url)).resolves.toBe(url);
+  });
+
+  it("stops before following a redirect to a private address", async () => {
+    const url = "https://share.example/redirect";
+    const fetch = vi.fn().mockResolvedValue(Response.redirect("http://127.0.0.1/"));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(resolveBilibiliPlaybackUrl(url)).resolves.toBe(url);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
   it("bounds a redirect loop", async () => {
-    const shortUrl = "https://b23.tv/loop";
+    const shortUrl = "https://share.example/loop";
     const fetch = vi.fn().mockResolvedValue(Response.redirect(shortUrl));
     vi.stubGlobal("fetch", fetch);
 
-    await expect(resolveBilibiliShortUrl(shortUrl)).rejects.toThrow("didn't lead to a video");
+    await expect(resolveBilibiliPlaybackUrl(shortUrl)).resolves.toBe(shortUrl);
     expect(fetch).toHaveBeenCalledTimes(4);
   });
 });

@@ -2,7 +2,7 @@ import type { Env } from "../env";
 import { first, upsertItem, type ItemRow } from "../db";
 import { linkChannelItem } from "./channels";
 import { attachItemChannelBestEffort, linkItemFeed } from "./itemChannel";
-import { detectPlatform, normalizeUrl, resolveBilibiliShortUrl } from "./url";
+import { detectPlatform, normalizeUrl, resolveBilibiliPlaybackUrl } from "./url";
 import { priorityScore } from "./priority";
 import { parseBilibiliUrl, fetchBilibiliEntries } from "./bilibili";
 
@@ -168,6 +168,8 @@ export interface AddOptions {
   title?: string | null;
   external_id?: string | null;
   platform?: string;
+  // Feed polling already selects its processing URL, including any redirects.
+  resolvePlaybackUrl?: boolean;
   folderId?: number | null;
   subscriptionId?: number | null;
   // Feed/channel URL this item was ingested from (e.g. a subscription poll).
@@ -188,7 +190,7 @@ export async function addUrlToLibrary(
   rawUrl: string,
   opts: AddOptions = {},
 ): Promise<AddResult | null> {
-  const resolvedUrl = await resolveBilibiliShortUrl(rawUrl);
+  const resolvedUrl = opts.resolvePlaybackUrl === false ? rawUrl : await resolveBilibiliPlaybackUrl(rawUrl);
   const url = normalizeUrl(resolvedUrl);
   if (!url) return null;
   const platform = resolvedUrl === rawUrl && opts.platform ? opts.platform : detectPlatform(url);

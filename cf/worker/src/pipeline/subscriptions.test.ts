@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Env } from "../env";
 import type { SubscriptionRow } from "../db";
 
@@ -114,6 +114,8 @@ const feed = {
 };
 
 describe("subscription channel polling", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.fetchFeed.mockResolvedValue(feed);
@@ -123,6 +125,8 @@ describe("subscription channel polling", () => {
   });
 
   it("uses a migrated channel feed and passes its channel through ingest", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
     const { env, queries } = fakeEnv(subscription({
       channel_id: 5,
       channel_feed_url: "https://canonical.example/feed.xml",
@@ -132,6 +136,7 @@ describe("subscription channel polling", () => {
     await expect(pollSubscription(env, 7)).resolves.toBe(1);
 
     expect(mocks.fetchFeed).toHaveBeenCalledWith(env, "https://canonical.example/feed.xml");
+    expect(fetch).not.toHaveBeenCalled();
     expect(mocks.addUrlToLibrary).toHaveBeenCalledWith(
       env,
       11,
@@ -253,6 +258,33 @@ describe("subscription channel polling", () => {
     expect(mocks.fetchMetadata).toHaveBeenCalledTimes(2);
     expect(mocks.addUrlToLibrary).toHaveBeenCalledTimes(1);
     expect(mocks.addUrlToLibrary.mock.calls[0][2]).toBe("https://www.bilibili.com/video/BV1full");
+  });
+
+  it("resolves an undated video link once for metadata and ingest", async () => {
+    const { env } = fakeEnv(subscription());
+    const playbackUrl = "https://www.bilibili.com/video/BV1ZH11z9EWf";
+    const fetch = vi.fn().mockResolvedValue(Response.redirect(playbackUrl));
+    vi.stubGlobal("fetch", fetch);
+    mocks.fetchFeed.mockResolvedValue({
+      title: "UP creator",
+      entries: [{
+        title: null,
+        link: "https://share.example/v/LP6XffW",
+        guid: "video-id",
+        audio: null,
+        published: null,
+      }],
+    });
+    mocks.fetchMetadata.mockResolvedValue({ duration_s: 700, published_at: "2026-08-01T00:00:00.000Z" });
+
+    await expect(pollSubscription(env, 7)).resolves.toBe(1);
+
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(mocks.fetchMetadata).toHaveBeenCalledWith(env, playbackUrl, "bilibili");
+    expect(mocks.addUrlToLibrary).toHaveBeenCalledWith(env, 11, playbackUrl, expect.objectContaining({
+      platform: "bilibili",
+      resolvePlaybackUrl: false,
+    }));
   });
 
   it("windows an undated feed from the newest entry backwards", async () => {

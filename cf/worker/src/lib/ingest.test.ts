@@ -175,7 +175,7 @@ describe("channel-aware ingest", () => {
 
   it.each(["done", "queued"])("ingests a share link as a Bilibili video when the item is %s", async (status) => {
     const { env, sends } = fakeEnv();
-    const shortUrl = "https://bili2233.cn/LP6XffW";
+    const shortUrl = "https://share.example/LP6XffW";
     const canonicalUrl = "https://www.bilibili.com/video/BV1ZH11z9EWf";
     const video = { ...item, source_url: canonicalUrl, platform: "bilibili", status };
     const created = status === "queued";

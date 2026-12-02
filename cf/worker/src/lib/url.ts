@@ -20,8 +20,6 @@ const TRACKING_PARAMS = new Set([
 ]);
 
 const BV_RE = /BV[0-9A-Za-z]{8,}/;
-const BILIBILI_SHORT_HOSTS = new Set(["b23.tv", "bili2233.cn"]);
-const BILIBILI_VIDEO_HOSTS = new Set(["bilibili.com", "www.bilibili.com", "m.bilibili.com"]);
 const BILIBILI_VIDEO_PATH = /^\/video\/(BV[0-9A-Za-z]{8,}|av\d+)\/?$/;
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
@@ -42,7 +40,7 @@ export function detectPlatform(url: string): Platform {
     )
   )
     return "youtube";
-  if (isHostOrSubdomain(host, "bilibili.com") || BILIBILI_SHORT_HOSTS.has(host)) return "bilibili";
+  if (isHostOrSubdomain(host, "bilibili.com")) return "bilibili";
   if (
     isHostOrSubdomain(host, "podcasts.apple.com") ||
     isHostOrSubdomain(host, "podcast.apple.com")
@@ -78,7 +76,7 @@ export function normalizeUrl(rawUrl: string): string {
     if (vid) return `https://www.youtube.com/watch?v=${vid}`;
   }
 
-  if (platform === "bilibili" && !BILIBILI_SHORT_HOSTS.has(host)) {
+  if (platform === "bilibili") {
     const m = BV_RE.exec(parsed.pathname) || BV_RE.exec(url);
     if (m) return `https://www.bilibili.com/video/${m[0]}`;
   }
@@ -91,40 +89,41 @@ export function normalizeUrl(rawUrl: string): string {
   return `${parsed.origin}${parsed.pathname}${qs ? `?${qs}` : ""}`;
 }
 
-// Read only the shortener's Location. Fetching the playback page here would
-// bypass the Bilibili adapter's session and can encounter HTTP 412.
-export async function resolveBilibiliShortUrl(rawUrl: string): Promise<string> {
-  let url: URL;
+function canProbeRedirect(url: URL): boolean {
+  const host = url.hostname.replace(/\.$/, "");
+  return (url.protocol === "https:" || url.protocol === "http:") &&
+    !url.username && !url.password && !url.port &&
+    host.includes(".") && !host.includes(":") && !/^[\d.]+$|\.(?:localhost|local|internal)$/.test(host);
+}
+
+// Try redirects for URLs without a recognized platform. Stop when a Location
+// identifies a video so only the Bilibili adapter requests its playback page.
+export async function resolveBilibiliPlaybackUrl(rawUrl: string): Promise<string> {
   try {
-    url = new URL(rawUrl.trim());
-  } catch {
-    return rawUrl;
-  }
-  if (!BILIBILI_SHORT_HOSTS.has(url.hostname)) return rawUrl;
+    let url = new URL(rawUrl.trim());
+    if (detectPlatform(url.href) !== "rss") return rawUrl;
+    const signal = AbortSignal.timeout(5000);
+    // Use the Worker's public global fetch for each untrusted hop.
+    for (let hop = 0; hop < 4 && canProbeRedirect(url); hop++) {
+      const response = await fetch(url, { redirect: "manual", signal });
+      const location = response.headers.get("location");
+      await response.body?.cancel().catch(() => undefined);
+      if (!REDIRECT_STATUSES.has(response.status) || !location) break;
 
-  const signal = AbortSignal.timeout(5000);
-  for (let hop = 0; hop < 4; hop++) {
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port) break;
-    url.protocol = "https:";
-    const response = await fetch(url, { redirect: "manual", signal }).catch((cause) => {
-      throw new Error("Couldn't open the Bilibili short link. Try again or paste the full video URL.", { cause });
-    });
-    await response.body?.cancel().catch(() => undefined);
-    const location = response.headers.get("location");
-    if (!REDIRECT_STATUSES.has(response.status) || !location) break;
-
-    try {
       url = new URL(location, url);
-    } catch {
-      break;
+      if (!canProbeRedirect(url)) break;
+      const platform = detectPlatform(url.href);
+      if (platform === "bilibili") {
+        const video = BILIBILI_VIDEO_PATH.exec(url.pathname);
+        if (video) return `https://www.bilibili.com/video/${video[1]}`;
+      } else if (platform !== "rss") {
+        break;
+      }
     }
-    if (BILIBILI_SHORT_HOSTS.has(url.hostname)) continue;
-    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.port) break;
-    const video = BILIBILI_VIDEO_HOSTS.has(url.hostname) && BILIBILI_VIDEO_PATH.exec(url.pathname);
-    if (video) return `https://www.bilibili.com/video/${video[1]}`;
-    break;
+  } catch {
+    // The original URL still belongs to the regular ingest path.
   }
-  throw new Error("The Bilibili short link didn't lead to a video. Paste the full video URL.");
+  return rawUrl;
 }
 
 // Guard for manual library adds: a single video/episode is allowed, but a
@@ -159,7 +158,7 @@ export function nonItemUrlError(rawUrl: string): string | null {
       if (isBilibiliListUrl(rawUrl)) return null;
       return "This is a Bilibili channel page, not a video — add it as a subscription, or open a specific 合集/系列 list.";
     }
-    if (BV_RE.test(path) || /\/av\d+/i.test(path) || BILIBILI_SHORT_HOSTS.has(host)) return null;
+    if (BV_RE.test(path) || /\/av\d+/i.test(path)) return null;
     return "This Bilibili link isn't a single video — paste a /video/BV… URL, or add the channel as a subscription.";
   }
 
