@@ -1035,7 +1035,7 @@ async function embedChunks(env: Env, itemId: number): Promise<void> {
   await env.DB.prepare("UPDATE chunk SET embedding_model = ? WHERE item_id = ?")
     .bind(EMBEDDING_MODEL, itemId).run();
   try {
-    await cacheGraphVectors(env.GRAPH_DB, rows, vectors);
+    await cacheGraphVectors(env, rows, vectors);
   } catch (error) {
     // A derived cache outage must not restart download, STT or summarization.
     console.error("graph vector cache write failed", itemId, String(error));

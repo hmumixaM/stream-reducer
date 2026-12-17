@@ -20,14 +20,26 @@ function setup() {
 }
 
 it("caps the graph partition on write, including out-of-order retries, without a nightly build", async () => {
-  const { env, graph } = setup();
+  const { env, graph, item, db } = setup();
+  item(1, "2026-01-01");
+  db.exec(`WITH RECURSIVE ids(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM ids WHERE i<4001)
+    INSERT INTO chunk(id,item_id,source) SELECT i,1,'summary' FROM ids`);
   const rows = Array.from({ length: 4001 }, (_, i) => ({ id: i + 1, source: "summary" }));
-  await cacheGraphVectors(env.GRAPH_DB, rows, rows.map(() => [1, 0]));
-  await cacheGraphVectors(env.GRAPH_DB, [rows[0], rows[1], { id: 5000, source: "transcript" }],
+  await cacheGraphVectors(env, rows, rows.map(() => [1, 0]));
+  await cacheGraphVectors(env, [rows[0], rows[1], { id: 5000, source: "transcript" }],
     [[1, 0], [0, 1], [1, 0]]);
   expect(graph.prepare("SELECT count(*) n,min(chunk_id) lo,max(chunk_id) hi FROM graph_vector").get())
     .toEqual({ n: 4000, lo: 2, hi: 4001 });
   expect(graph.prepare("SELECT embedding FROM graph_vector WHERE chunk_id=2").get().embedding).toBe("[0,1]");
+
+  db.exec(`DELETE FROM chunk WHERE id>3901;
+    WITH RECURSIVE ids(i) AS (SELECT 4002 UNION ALL SELECT i+1 FROM ids WHERE i<4101)
+    INSERT INTO chunk(id,item_id,source) SELECT i,1,'summary' FROM ids`);
+  const replacements = rows.slice(-100).map(row => ({ ...row, id: row.id + 100 }));
+  await cacheGraphVectors(env, replacements, replacements.map(() => [1, 0]));
+  const live = await loadGraphVectors(env);
+  expect(live).toHaveLength(4000);
+  expect(live.at(-1).id).toBe(2);
 });
 
 it("joins live summary IDs across partitions and filters the graph to the reader's library", async () => {
@@ -37,7 +49,7 @@ it("joins live summary IDs across partitions and filters the graph to the reader
   db.exec(`INSERT INTO user(id,email) VALUES(1,'one@example.com');
     INSERT INTO user_item(user_id,item_id) VALUES(1,1);
     INSERT INTO chunk(id,item_id,source,text) VALUES(1,1,'summary','A'),(2,2,'summary','B'),(3,2,'summary','C');`);
-  await cacheGraphVectors(env.GRAPH_DB, [1, 2, 3].map(id => ({ id, source: "summary" })),
+  await cacheGraphVectors(env, [1, 2, 3].map(id => ({ id, source: "summary" })),
     [[1, 0], [1, 0], [0, 1]]);
   db.exec("DELETE FROM chunk WHERE id=3");
   expect((await loadGraphVectors(env)).map(row => row.id)).toEqual([2, 1]);

@@ -10,8 +10,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "cf-typegen": "wrangler types",
-    "migrate:local": "wrangler d1 migrations apply stream_reduce --local",
-    "migrate:remote": "wrangler d1 migrations apply stream_reduce --remote"
+    "migrate:local": "wrangler d1 migrations apply stream_reduce --local && wrangler d1 migrations apply stream_reduce_graph --local",
+    "migrate:remote": "wrangler d1 migrations apply stream_reduce --remote && wrangler d1 migrations apply stream_reduce_graph --remote"
   },
   "dependencies": {
     "@cloudflare/containers": "0.1.1",

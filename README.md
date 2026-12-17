@@ -143,7 +143,7 @@ npm --prefix frontend run build
 cd cf/worker
 cp .dev.vars.example .dev.vars
 # Fill in the provider keys in .dev.vars.
-npx wrangler d1 migrations apply stream_reduce --local
+npm run migrate:local
 npx wrangler dev --port 8000
 ```
 

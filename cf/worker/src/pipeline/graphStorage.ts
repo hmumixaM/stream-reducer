@@ -7,12 +7,29 @@ const PAGE = 40; // ~870 KB of JSON for 1024-dimensional embeddings.
 // this second copy. Bound it in the same transaction as every insertion,
 // independently of cron, graph CPU limits and out-of-order processing.
 export async function cacheGraphVectors(
-  db: D1Database, rows: { id: number; source: string }[], vectors: number[][],
+  env: Env, rows: { id: number; source: string }[], vectors: number[][],
 ): Promise<void> {
-  const entries = rows.flatMap((row, i) =>
-    row.source === "summary" ? [{ id: row.id, embedding: JSON.stringify(vectors[i]) }] : []);
+  const db = env.GRAPH_DB;
+  const summaries = rows.flatMap((row, i) => row.source === "summary" ? [{ id: row.id, i }] : []);
+  if (!summaries.length) return;
+
+  // Deleted or regenerated chunks must not evict live paragraphs. Reconcile
+  // only observed IDs, so a concurrent writer's newer IDs cannot be removed.
+  const cached = await db.prepare("SELECT chunk_id FROM graph_vector").all<{ chunk_id: number }>();
+  const candidates = [...cached.results.map(row => row.chunk_id), ...summaries.map(row => row.id)];
+  const stale = await env.DB.prepare(`SELECT value AS id FROM json_each(?) AS candidate
+    WHERE NOT EXISTS (SELECT 1 FROM chunk WHERE id=candidate.value AND source='summary')`)
+    .bind(JSON.stringify(candidates)).all<{ id: number }>();
+  const invalid = new Set(stale.results.map(row => row.id));
+  const entries = summaries.filter(row => !invalid.has(row.id))
+    .map(row => ({ id: row.id, embedding: JSON.stringify(vectors[row.i]) }));
   for (let i = 0; i < entries.length; i += PAGE) {
+    const cleanup = i === 0 && invalid.size
+      ? [db.prepare("DELETE FROM graph_vector WHERE chunk_id IN (SELECT value FROM json_each(?))")
+          .bind(JSON.stringify([...invalid]))]
+      : [];
     await db.batch([
+      ...cleanup,
       db.prepare(`INSERT OR REPLACE INTO graph_vector(chunk_id, embedding)
         SELECT json_extract(value, '$.id'), json_extract(value, '$.embedding') FROM json_each(?)`)
         .bind(JSON.stringify(entries.slice(i, i + PAGE))),
