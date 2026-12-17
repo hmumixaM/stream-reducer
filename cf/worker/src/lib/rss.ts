@@ -13,7 +13,7 @@ export class RssContainer extends Container<Env> {
   };
 }
 export type RssMessage =
-  | { kind: "rss_drain" }
+  | { kind: "rss_drain"; article_id?: number }
   | { kind: "rss_poll"; source_id: number; backfill?: boolean };
 export interface RssSource {
   id: number;
@@ -744,19 +744,21 @@ export async function linkCanonical(
   return true;
 }
 
-export async function drainRss(env: Env): Promise<void> {
+export async function drainRss(env: Env, articleId?: number): Promise<void> {
   if (!(await rssActive(env))) return;
   const token = crypto.randomUUID();
   const article = await env.DB.prepare(
     `UPDATE rss_article SET status='fetching',lease_token=?,lease_until=?,attempts=attempts+1
     WHERE id=(SELECT a.id FROM rss_article a WHERE a.status IN ('queued','error','fetching','summarizing') AND a.attempts<4
     AND a.next_attempt_at<=? AND (a.lease_until IS NULL OR a.lease_until<?)
+    AND (? IS NULL OR a.id=?)
     AND EXISTS(SELECT 1 FROM rss_source_article sa JOIN rss_follow f ON f.source_id=sa.source_id WHERE sa.article_id=a.id)
     ORDER BY COALESCE(a.published_at,a.created_at) DESC,a.id DESC LIMIT 1) RETURNING *`,
   )
-    .bind(token, later(1200), now(), now())
+    .bind(token, later(1200), now(), now(), articleId ?? null, articleId ?? null)
     .first<RssArticle>();
   if (!article) return;
+  const continuation: RssMessage = articleId ? { kind: "rss_drain", article_id: articleId } : { kind: "rss_drain" };
   try {
     let body: RssBody | null = null;
     if (article.body_key) {
@@ -859,7 +861,7 @@ export async function drainRss(env: Env): Promise<void> {
         } else await summarizeRss(env, article, body, article.body_hash!, lang);
       }
       await env.DB.prepare(
-        "UPDATE rss_article SET status='done',lease_until=NULL,lease_token=NULL,updated_at=? WHERE id=? AND lease_token=?",
+        "UPDATE rss_article SET status='done',lease_until=NULL,lease_token=NULL,error=CASE WHEN error LIKE '%D1_ERROR:%' THEN NULL ELSE error END,updated_at=? WHERE id=? AND lease_token=?",
       )
         .bind(now(), article.id, token)
         .run();
@@ -871,7 +873,7 @@ export async function drainRss(env: Env): Promise<void> {
       )
         .bind(later(60), article.id, token)
         .run();
-      await env.RSS_JOBS.send({ kind: "rss_drain" }, { delaySeconds: 60 });
+      await env.RSS_JOBS.send(continuation, { delaySeconds: 60 });
       return;
     }
     if (error instanceof Error && error.message === "rss_continue") {
@@ -880,7 +882,7 @@ export async function drainRss(env: Env): Promise<void> {
       )
         .bind(article.id, token)
         .run();
-      await env.RSS_JOBS.send({ kind: "rss_drain" });
+      await env.RSS_JOBS.send(continuation);
       return;
     }
     await env.DB.prepare(

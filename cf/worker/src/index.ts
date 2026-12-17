@@ -112,7 +112,7 @@ export default {
   async queue(batch: MessageBatch<PipelineMessage | RssMessage>, env: Env): Promise<void> {
     for (const message of batch.messages) {
       try {
-        if(message.body.kind === "rss_drain") await drainRss(env);
+        if(message.body.kind === "rss_drain") await drainRss(env, message.body.article_id);
         else if(message.body.kind === "rss_poll") await pollRss(env,message.body.source_id,message.body.backfill);
         else await handleMessage(env, message.body, message.attempts, message.timestamp);
         message.ack();

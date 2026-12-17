@@ -550,3 +550,20 @@ describe("RSS deployment capacity recovery", () => {
     );
   });
 });
+
+it("retries the requested article ahead of newer entries and preserves its lease", async () => {
+  const s = setup();
+  await add(s, 1, "2026-10-01");
+  await add(s, 2, "2026-10-02");
+  s.db.exec("UPDATE rss_article SET lease_until='2999-01-01' WHERE id=1");
+  await drainRss(s.env, 1);
+  expect(containerFetch).not.toHaveBeenCalled();
+  s.db.exec("UPDATE rss_article SET lease_until=NULL WHERE id=1");
+  containerFetch.mockResolvedValueOnce(new Response(JSON.stringify(body)));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({
+    choices: [{ message: { content: JSON.stringify(edition) } }],
+  }))));
+  await drainRss(s.env, 1);
+  expect(s.db.prepare("SELECT status FROM rss_article ORDER BY id").all().map(row => row.status))
+    .toEqual(["done", "queued"]);
+});

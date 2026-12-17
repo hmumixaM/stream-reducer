@@ -1,3 +1,4 @@
+import { decodeMedia } from "./media";
 import { loadTranscript, saveTranscript, tierContent } from "../lib/contentStorage";
 import type { Env, PipelineMessage } from "../env";
 import { first, type ItemRow } from "../db";
@@ -395,7 +396,7 @@ async function generateInfographic(env: Env, itemId: number): Promise<void> {
     const ig = result.infographic;
     const ext = ig.mime_type.includes("jpeg") || ig.mime_type.includes("jpg") ? "jpg" : "png";
     const key = `infographic/${itemId}.${ext}`;
-    const bytes = Uint8Array.from(atob(ig.image_b64), (ch) => ch.charCodeAt(0));
+    const bytes = decodeMedia(ig.image_b64);
     await env.MEDIA.put(key, bytes, { httpMetadata: { contentType: ig.mime_type } });
 
     await env.DB.prepare(
@@ -941,7 +942,8 @@ async function persistResult(env: Env, itemId: number, r: PipelineResult): Promi
   let mediaKey: string | null = null;
   if (r.media.audio_b64) {
     mediaKey = `audio/${itemId}.${r.media.format || "mp3"}`;
-    const bytes = Uint8Array.from(atob(r.media.audio_b64), (ch) => ch.charCodeAt(0));
+    const bytes = decodeMedia(r.media.audio_b64);
+    r.media.audio_b64 = null;
     await env.MEDIA.put(mediaKey, bytes);
   }
   await env.DB.prepare("UPDATE item SET media_key = ?, media_bytes = ?, audio_duration_s = ? WHERE id = ?")

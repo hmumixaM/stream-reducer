@@ -288,7 +288,7 @@ rssRoutes.get("/articles/:id", async (c) => {
     )
       .bind(article.id)
       .run();
-    if (changed.meta.changes) await c.env.RSS_JOBS.send({ kind: "rss_drain" });
+    if (changed.meta.changes) await c.env.RSS_JOBS.send({ kind: "rss_drain", article_id: article.id });
     article.status = "queued";
   }
   const read = await c.env.DB.prepare(
@@ -358,6 +358,6 @@ rssRoutes.post("/articles/:id/retry", async (c) => {
   )
     .bind(Number(!!body.refetch), article.id, now())
     .run();
-  await c.env.RSS_JOBS.send({ kind: "rss_drain" });
+  await c.env.RSS_JOBS.send({ kind: "rss_drain", article_id: article.id });
   return c.json({ queued: true });
 });
