@@ -1,3 +1,4 @@
+import { loadTranscript } from "../lib/contentStorage";
 import { POPULAR_POOL_SQL } from "../lib/popularPicks";
 import { Hono } from "hono";
 import type { AppContext } from "../auth";
@@ -306,9 +307,7 @@ itemsRoutes.get("/:id", async (c) => {
   const summary = await first<{ id: number; model: string; prompt_version: string; markdown: string; structured: string; created_at: string }>(
     c.env.DB.prepare("SELECT * FROM summary WHERE item_id = ?").bind(id),
   );
-  const transcript = await first<{ id: number; language: string | null; source: string; segments: string; text: string }>(
-    c.env.DB.prepare("SELECT * FROM transcript WHERE item_id = ?").bind(id),
-  );
+  const transcript = await loadTranscript(c.env, id);
   const stages = await all<StageRunRow>(
     c.env.DB.prepare("SELECT * FROM stage_run WHERE item_id = ? ORDER BY id").bind(id),
   );

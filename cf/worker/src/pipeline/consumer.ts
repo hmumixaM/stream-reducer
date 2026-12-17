@@ -1,3 +1,4 @@
+import { loadTranscript, saveTranscript, tierContent } from "../lib/contentStorage";
 import type { Env, PipelineMessage } from "../env";
 import { first, type ItemRow } from "../db";
 import { isoNow } from "../lib/crypto";
@@ -68,6 +69,8 @@ export async function handleMessage(
     case "release_containers":
       for (const key of msg.keys) await releaseContainerKey(env, key);
       return;
+    case "content_tier":
+      return tierContent(env);
     case "graph_build":
       await buildGraph(env, msg.force ?? false);
       return;
@@ -266,9 +269,7 @@ async function enqueueNextIfWork(env: Env): Promise<void> {
 // item_translation (keyed by item+lang) and shown to every user.
 async function translateItem(env: Env, itemId: number, lang: string): Promise<void> {
   const item = await first<ItemRow>(env.DB.prepare("SELECT * FROM item WHERE id = ?").bind(itemId));
-  const t = await first<{ language: string | null; source: string; segments: string; text: string }>(
-    env.DB.prepare("SELECT language, source, segments, text FROM transcript WHERE item_id = ?").bind(itemId),
-  );
+  const t = await loadTranscript(env, itemId);
   const fail = async (msg: string) => {
     await env.DB.prepare(
       "UPDATE item_translation SET status = 'error', error = ?, updated_at = ? WHERE item_id = ? AND lang = ?",
@@ -573,9 +574,7 @@ async function loadResummarizeTranscript(
 ): Promise<ClaimedPipelineJob["transcript"]> {
   if (!resummarize) return null;
 
-  const transcript = await first<{ language: string | null; source: string; segments: string; text: string }>(
-    env.DB.prepare("SELECT language, source, segments, text FROM transcript WHERE item_id = ?").bind(itemId),
-  );
+  const transcript = await loadTranscript(env, itemId);
   if (!transcript) return null;
 
   return {
@@ -663,22 +662,7 @@ async function persistProgressHeartbeat(
 
 async function persistPipelinePartial(env: Env, itemId: number, evt: ProgressEvent): Promise<void> {
   if (evt.metadata) await persistMetadata(env, itemId, evt.metadata);
-  if (evt.transcript) await persistTranscript(env, itemId, evt.transcript);
-}
-
-async function persistTranscript(
-  env: Env,
-  itemId: number,
-  transcript: NonNullable<ProgressEvent["transcript"]>,
-): Promise<void> {
-  await env.DB.prepare(
-    `INSERT INTO transcript (item_id, language, source, segments, text)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(item_id) DO UPDATE SET language=excluded.language, source=excluded.source,
-       segments=excluded.segments, text=excluded.text`,
-  )
-    .bind(itemId, transcript.language, transcript.source, JSON.stringify(transcript.segments), transcript.text)
-    .run();
+  if (evt.transcript) await saveTranscript(env, itemId, evt.transcript);
 }
 
 async function persistExcludedResult(env: Env, itemId: number, result: PipelineResult): Promise<void> {
@@ -962,16 +946,7 @@ async function persistResult(env: Env, itemId: number, r: PipelineResult): Promi
     .bind(mediaKey, r.media.bytes, r.media.duration_s ?? null, itemId)
     .run();
 
-  if (r.transcript) {
-    await env.DB.prepare(
-      `INSERT INTO transcript (item_id, language, source, segments, text)
-       VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(item_id) DO UPDATE SET language=excluded.language, source=excluded.source,
-         segments=excluded.segments, text=excluded.text`,
-    )
-      .bind(itemId, r.transcript.language, r.transcript.source, JSON.stringify(r.transcript.segments), r.transcript.text)
-      .run();
-  }
+  if (r.transcript) await saveTranscript(env, itemId, r.transcript);
   if (r.summary) {
     await env.DB.prepare(
       `INSERT INTO summary (item_id, model, prompt_version, markdown, structured)

@@ -1,3 +1,4 @@
+import { loadTranscript } from "./contentStorage";
 import type { Env } from "../env";
 import { first } from "../db";
 
@@ -25,7 +26,7 @@ export async function sourceAlreadyChinese(env: Env, itemId: number): Promise<bo
         WHERE i.id = ?`,
     ).bind(itemId),
   );
-  return isPredominantlyChinese(row?.sample || "");
+  return isPredominantlyChinese(row?.sample || (await loadTranscript(env, itemId))?.text || "");
 }
 
 export function isEnglishLanguage(language: string | null | undefined): boolean {

@@ -127,6 +127,8 @@ export default {
 
   // Cron: poll subscriptions (every 15m) + nightly graph rebuild (04:00 UTC).
   async scheduled(controller: ScheduledController, env: Env): Promise<void> {
+    try { await env.PIPELINE.send({ kind: "content_tier" }); }
+    catch (error) { console.error("content tier scheduling failed", error); }
     try { await wakeRss(env); } catch(error) { console.error("RSS scheduler failed",error); }
     await wakeBulletinWorkers(env);
     if (controller.cron === "0 4 * * *") {

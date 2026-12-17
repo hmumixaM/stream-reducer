@@ -1,3 +1,4 @@
+import { chunkReader } from "../lib/contentStorage";
 import { createMcpHandler } from "agents/mcp";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -98,6 +99,7 @@ async function runSearch(
     savedIds = new Set(saved.map((r) => r.item_id));
   }
 
+  const hydrate = chunkReader(env);
   const hits: SearchHit[] = [];
   for (const m of matches.matches) {
     const meta = (m.metadata || {}) as VectorChunkMetadata;
@@ -107,6 +109,7 @@ async function runSearch(
     if (source && meta.source !== source) continue;
 
     const row = await first<{
+      body_key: string | null;
       chunk_id: number;
       item_id: number;
       source: string;
@@ -120,7 +123,7 @@ async function runSearch(
       author: string | null;
     }>(
       env.DB.prepare(
-        `SELECT ch.id AS chunk_id, ch.item_id, ch.source, ch.field, ch.text,
+        `SELECT ch.id AS chunk_id, ch.item_id, ch.source, ch.field, ch.text, ch.body_key,
                 ch.start_s, ch.end_s, i.title, i.source_url, i.platform, i.author
            FROM chunk ch JOIN item i ON i.id = ch.item_id
           WHERE ch.id = ?`,
@@ -128,7 +131,7 @@ async function runSearch(
     );
     if (!row) continue;
 
-    hits.push({ ...row, score: m.score, deep_link: deepLink(row) });
+    hits.push({ ...await hydrate(row), score: m.score, deep_link: deepLink(row) });
     if (hits.length >= safeK) break;
   }
   return text(hits);

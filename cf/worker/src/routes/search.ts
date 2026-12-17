@@ -1,3 +1,4 @@
+import { chunkReader } from "../lib/contentStorage";
 import { Hono } from "hono";
 import type { AppContext } from "../auth";
 import { requireAuth } from "../auth";
@@ -61,6 +62,7 @@ searchRoutes.get("/", async (c) => {
     savedIds = new Set(rows.map((r) => r.item_id));
   }
 
+  const hydrate = chunkReader(c.env);
   const hits: SearchHit[] = [];
   for (const m of matches.matches) {
     const chunkId = Number(m.id);
@@ -71,13 +73,13 @@ searchRoutes.get("/", async (c) => {
     if (sourceFilter && meta.source !== sourceFilter) continue;
 
     const row = await c.env.DB.prepare(
-      `SELECT ch.id AS chunk_id, ch.item_id, ch.source, ch.field, ch.text,
+      `SELECT ch.id AS chunk_id, ch.item_id, ch.source, ch.field, ch.text, ch.body_key,
               ch.start_s, ch.end_s, i.title, i.source_url, i.platform, i.author
          FROM chunk ch JOIN item i ON i.id = ch.item_id
         WHERE ch.id = ?`,
-    ).bind(chunkId).first<SearchRow>();
+    ).bind(chunkId).first<SearchRow & { body_key: string | null }>();
     if (!row) continue;
-    hits.push({ ...row, score: m.score, deep_link: deepLink(row) });
+    hits.push({ ...await hydrate(row), score: m.score, deep_link: deepLink(row) });
     if (hits.length >= k) break;
   }
   return c.json(hits);

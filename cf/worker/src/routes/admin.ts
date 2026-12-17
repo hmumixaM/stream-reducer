@@ -614,6 +614,14 @@ adminRoutes.post("/backfill-channel-items", async (c) => {
 // Remove an item from the global catalog entirely (drops it for all users).
 adminRoutes.delete("/queue/:id", async (c) => {
   const id = Number(c.req.param("id"));
+  if (!Number.isSafeInteger(id) || id <= 0) return c.json({ error: "invalid item" }, 400);
   await c.env.DB.prepare("DELETE FROM item WHERE id = ?").bind(id).run();
+  // Delete all versions only on global removal, never on library removal.
+  // Item IDs are not reused. Retrying this endpoint resumes a partial purge.
+  for (;;) {
+    const page = await c.env.CONTENT.list({ prefix: `v1/${id}/` });
+    if (page.objects.length) await c.env.CONTENT.delete(page.objects.map(object => object.key));
+    if (!page.truncated) break;
+  }
   return c.json({ ok: true });
 });

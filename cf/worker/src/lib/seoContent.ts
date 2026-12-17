@@ -1,3 +1,4 @@
+import { loadTranscript } from "./contentStorage";
 import { publicLanguage, type SourceLanguage } from "./seoLanguages";
 import type { Env } from "../env";
 import {
@@ -67,11 +68,7 @@ export async function mediaContent(
           )
             .bind(item.id)
             .all<{ lang: string; markdown: string; structured: string }>(),
-      env.DB.prepare(
-        "SELECT language,text,segments FROM transcript WHERE item_id=?",
-      )
-        .bind(item.id)
-        .first<{ language: string; text: string; segments: string }>(),
+      loadTranscript(env, item.id),
       env.DB.prepare(
         "SELECT headline,subhead,tldr,bulletin FROM bulletin_translation WHERE item_id=? AND lang='zh' AND status='done'",
       )
@@ -154,7 +151,7 @@ export async function mediaContent(
     parts.push({
       title: "Original transcript",
       text,
-      lang: options.originalLanguage || transcript.language,
+      lang: options.originalLanguage || transcript.language || undefined,
     });
   }
   const selected = options.language

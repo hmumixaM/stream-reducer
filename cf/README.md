@@ -74,6 +74,8 @@ npx wrangler vectorize create stream-reduce-chunks --dimensions=1024 --metric=co
 
 # R2 bucket for audio.
 npx wrangler r2 bucket create stream-reduce-media
+# Keep this second bucket private. Do not attach a public domain or r2.dev.
+npx wrangler r2 bucket create stream-reduce-content
 
 # Queues (media pipeline, dead-letter, and independent bulletin processing).
 npx wrangler queues create stream-reduce-pipeline
@@ -126,6 +128,24 @@ the latest 4,000 non-null summary embeddings in `chunk`, preserving the IDs
 and JSON strings. Otherwise the graph fills with newly processed summaries.
 After verifying the new binding, retire legacy embedding copies in bounded ID
 ranges. Preserve the chunk rows and Vectorize index.
+
+### Automatic content storage
+
+Bind the private content bucket to `CONTENT` separately from the HTTP media
+bucket. All new transcript checkpoints use per-item objects, keyed by a hash of
+the text and timed segments. D1 retains the searchable fields and object key.
+The public reader, translations, resume path, search and MCP support existing
+inline records as well as archived records. The Worker verifies each object
+before switching its D1 reference. Keep both stores together for recovery.
+Once any keys are populated, roll back only to a build with these readers.
+
+The 15-minute scheduler sends `content_tier` through the pipeline queue.
+Starting at 6.5 GB it checks 24 items per pass, increasing to 64 at 8.5 GB.
+It moves completed transcripts and search passages below the graph window
+to R2 without model calls. It skips in-flight rows and revisits them on the
+next pass. Inspect `content_tier` for the last active cursor and database size.
+Monitor D1 independently. Relational rows, summaries, and indexes still use
+the primary database and can eventually require additional partitioning.
 
 ## Deploy with GitHub Actions
 
