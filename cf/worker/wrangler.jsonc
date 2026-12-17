@@ -59,6 +59,12 @@
       "database_name": "stream_reduce",
       "database_id": "60e0f618-ad5c-41ab-88d5-7099f526809a",
       "migrations_dir": "migrations"
+    },
+    {
+      "binding": "GRAPH_DB",
+      "database_name": "stream_reduce_graph",
+      "database_id": "464995fe-8d89-4b2a-9b95-69ca118cbf4f",
+      "migrations_dir": "graph-migrations"
     }
   ],
 

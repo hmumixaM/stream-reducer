@@ -2,9 +2,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 
 // Run the production migrations and SQL, adapting only D1's async result shape.
-export function database({ beforeMigration } = {}) {
+export function database({ beforeMigration, migrations = "migrations" } = {}) {
   const db = new DatabaseSync(':memory:');
-  const directory = new URL('../migrations/', import.meta.url);
+  const directory = new URL(`../${migrations}/`, import.meta.url);
   for (const name of readdirSync(directory).filter(name => name.endsWith('.sql')).sort()) {
     if (name === beforeMigration) break;
     db.exec(readFileSync(new URL(name, directory), 'utf8'));

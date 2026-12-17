@@ -8,6 +8,7 @@ export interface Env {
 
   // Storage / data
   DB: D1Database;
+  GRAPH_DB: D1Database;
   VECTORIZE: VectorizeIndex;
   MEDIA: R2Bucket;
   AI: Ai;

@@ -67,6 +67,7 @@ npm ci
 
 # D1 — copy the returned database_id into wrangler.jsonc.
 npx wrangler d1 create stream_reduce
+npx wrangler d1 create stream_reduce_graph
 
 # Vectorize — dimension must match the embedding model (bge-m3 = 1024).
 npx wrangler vectorize create stream-reduce-chunks --dimensions=1024 --metric=cosine
@@ -113,7 +114,18 @@ up after the container stops.
 
 ```bash
 npx wrangler d1 migrations apply stream_reduce --remote
+npx wrangler d1 migrations apply stream_reduce_graph --remote
 ```
+
+The primary database (`DB`) owns items, chunk IDs, text, library membership
+and related-item scores. The separate `GRAPH_DB` binding uses
+`graph-migrations/`. It caches only the newest 4,000 summary vectors and the
+paged graph snapshot. Search uses Vectorize. Both databases must be migrated
+before deploying. Existing installations can pre-seed `graph_vector` from
+the latest 4,000 non-null summary embeddings in `chunk`, preserving the IDs
+and JSON strings. Otherwise the graph fills with newly processed summaries.
+After verifying the new binding, retire legacy embedding copies in bounded ID
+ranges. Preserve the chunk rows and Vectorize index.
 
 ## Deploy with GitHub Actions
 
@@ -128,8 +140,7 @@ The deploy job performs the full Cloudflare release sequence:
 1. Build the React SPA in `frontend/` so the Worker can upload
    `frontend/dist` as static assets.
 2. Install Worker dependencies in `cf/worker/`.
-3. Apply remote D1 migrations with
-   `wrangler d1 migrations apply stream_reduce --remote`.
+3. Apply migrations to both `stream_reduce` and `stream_reduce_graph`.
 4. Deploy the Worker, static assets, queues, cron triggers, Durable Object, and
    pipeline Container with `wrangler deploy`.
 
@@ -157,6 +168,7 @@ cd frontend && npm install && npm run build
 # 2. Apply pending remote D1 migrations.
 cd ../cf/worker
 npx wrangler d1 migrations apply stream_reduce --remote
+npx wrangler d1 migrations apply stream_reduce_graph --remote
 
 # 3. Deploy the Worker + Container.
 # Docker must be running locally because Wrangler builds cf/pipeline/Dockerfile.
@@ -173,6 +185,7 @@ and wires the queue + cron triggers.
 cd cf/worker
 cp .dev.vars.example .dev.vars   # fill in secrets
 npx wrangler d1 migrations apply stream_reduce --local
+npx wrangler d1 migrations apply stream_reduce_graph --local
 npx wrangler dev --port 8000     # serves the API + (built) SPA locally
 ```
 

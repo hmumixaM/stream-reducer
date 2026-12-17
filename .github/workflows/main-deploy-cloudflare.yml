@@ -74,7 +74,9 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           workingDirectory: cf/worker
-          command: d1 migrations apply stream_reduce --remote
+          command: |
+            d1 migrations apply stream_reduce --remote
+            d1 migrations apply stream_reduce_graph --remote
 
       # Upload credentials with the new version. Updating a live secret first
       # would break the previous LLM endpoint during an endpoint/key migration.

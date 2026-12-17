@@ -20,6 +20,7 @@ import {
 } from "./container";
 import { pollSubscription } from "./subscriptions";
 import { buildGraph } from "./graph_build";
+import { cacheGraphVectors } from "./graphStorage";
 import { isTransientCapacity } from "./transient";
 import { enqueuePreferredBulletinTranslation } from "../lib/bulletin";
 import { processNextBulletin } from "../lib/bulletinScheduler";
@@ -1003,10 +1004,7 @@ async function persistResult(env: Env, itemId: number, r: PipelineResult): Promi
     .run();
 }
 
-// Embed each chunk with Workers AI and upsert into Vectorize. Only summary
-// vectors are also kept in the chunk row, for the nightly graph build. Vectors
-// stored as JSON text are ~21 KB each; keeping every chunk's filled D1's 10 GB
-// limit.
+// Vectorize indexes all chunks. Keep graph vectors out of the primary database.
 async function embedChunks(env: Env, itemId: number): Promise<void> {
   const chunks = await env.DB.prepare("SELECT id, source, field, text FROM chunk WHERE item_id = ? ORDER BY id").bind(itemId).all<{ id: number; source: string; field: string; text: string }>();
   const rows = chunks.results ?? [];
@@ -1034,10 +1032,12 @@ async function embedChunks(env: Env, itemId: number): Promise<void> {
     }
   }
 
-  for (let i = 0; i < rows.length; i++) {
-    const embedding = rows[i].source === "summary" ? JSON.stringify(vectors[i]) : null;
-    await env.DB.prepare("UPDATE chunk SET embedding = ?, embedding_model = ? WHERE id = ?")
-      .bind(embedding, EMBEDDING_MODEL, rows[i].id)
-      .run();
+  await env.DB.prepare("UPDATE chunk SET embedding_model = ? WHERE item_id = ?")
+    .bind(EMBEDDING_MODEL, itemId).run();
+  try {
+    await cacheGraphVectors(env.GRAPH_DB, rows, vectors);
+  } catch (error) {
+    // A derived cache outage must not restart download, STT or summarization.
+    console.error("graph vector cache write failed", itemId, String(error));
   }
 }

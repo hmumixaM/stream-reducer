@@ -1,7 +1,8 @@
 import { Hono } from "hono";
 import type { AppContext } from "../auth";
 import { requireAuth } from "../auth";
-import { all, first } from "../db";
+import { all } from "../db";
+import { readGraph } from "../pipeline/graphStorage";
 
 export const graphRoutes = new Hono<AppContext>();
 graphRoutes.use("*", requireAuth);
@@ -59,11 +60,8 @@ async function allowedItemIds(
 }
 
 async function loadGlobalGraph(c: Parameters<typeof requireAuth>[0]): Promise<GraphBlob> {
-  const row = await first<{ blob: string; build_id: number; built_at: string }>(
-    c.env.DB.prepare("SELECT blob, build_id, built_at FROM graph_cache WHERE id = 1"),
-  );
-  if (!row || !row.blob) return { build_id: 0, built_at: null, nodes: [], edges: [] };
-  return JSON.parse(row.blob) as GraphBlob;
+  const blob = await readGraph(c.env.GRAPH_DB);
+  return blob ? JSON.parse(blob) as GraphBlob : { build_id: 0, built_at: null, nodes: [], edges: [] };
 }
 
 graphRoutes.get("/", async (c) => {

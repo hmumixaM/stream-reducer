@@ -1,22 +1,7 @@
 import type { Env } from "../env";
 import { first } from "../db";
 import { isoNow } from "../lib/crypto";
-
-interface ChunkRow {
-  id: number;
-  item_id: number;
-  field: string;
-  text: string;
-  embedding: string;
-}
-
-interface ChunkVec {
-  id: number;
-  item_id: number;
-  field: string;
-  text: string;
-  vec: number[];
-}
+import { loadGraphVectors, publishGraph, type ChunkVec } from "./graphStorage";
 
 interface GraphEdge {
   source: number;
@@ -42,84 +27,42 @@ interface GraphTopology {
 // Build the GLOBAL knowledge graph: nodes are summary paragraphs, edges link
 // paragraphs by cosine similarity (exact kNN), communities by label
 // propagation, plus per-item related-article recommendations. The result is
-// serialized into graph_cache (read by /api/graph and filtered per user).
+// published to GRAPH_DB (read by /api/graph and filtered per user).
 export async function buildGraph(env: Env, force: boolean): Promise<void> {
   const cap = Math.min(Number(env.GRAPH_KNN_K || "6"), 12);
   const simThreshold = Number(env.GRAPH_SIM_THRESHOLD || "0.6");
-  const MAX_NODES = 4000;
-
-  const chunkRows = await loadSummaryChunkRows(env, MAX_NODES);
-  if (chunkRows.length === MAX_NODES) await pruneOlderEmbeddings(env, chunkRows[chunkRows.length - 1].id);
-  const fingerprint = graphFingerprint(chunkRows);
+  const chunks = await loadGraphVectors(env);
+  const fingerprint = chunks.map(chunk => chunk.id).join(",");
   if (!force && await cacheIsFresh(env, fingerprint)) return;
 
-  const chunks = chunkRows.map(parseChunkVector);
   const topology = buildGraphTopology(chunks, cap, simThreshold);
   const community = labelPropagation(topology.adjacency);
   const paragraphs = serializeGraphParagraphs(chunks, community, topology.degree);
   const buildId = Date.now();
 
-  await replaceGraphTables(env, buildId, paragraphs, topology.edges);
   await persistItemRecommendations(env, chunks, topology.edges);
-  await persistGraphCache(env, buildId, fingerprint, chunks, paragraphs, topology.edges);
-}
-
-async function loadSummaryChunkRows(env: Env, maxNodes: number): Promise<ChunkRow[]> {
-  const rows = await env.DB.prepare(
-    `SELECT id, item_id, field, text, embedding FROM chunk
-       WHERE source = 'summary' AND embedding IS NOT NULL
-       ORDER BY id DESC LIMIT ?`,
-  )
-    .bind(maxNodes)
-    .all<ChunkRow>();
-
-  return rows.results ?? [];
-}
-
-// Vectors older than the graph window are never read again (search uses
-// Vectorize), so drop them to keep D1 under its size limit.
-async function pruneOlderEmbeddings(env: Env, oldestKeptId: number): Promise<void> {
-  for (;;) {
-    const res = await env.DB.prepare(
-      `UPDATE chunk SET embedding = NULL WHERE id IN (
-         SELECT id FROM chunk WHERE embedding IS NOT NULL AND id < ? ORDER BY id DESC LIMIT 1000)`,
-    )
-      .bind(oldestKeptId)
-      .run();
-    if ((res.meta.changes ?? 0) === 0) return;
-  }
-}
-
-function graphFingerprint(chunkRows: ChunkRow[]): string {
-  return `${chunkRows.length}:${chunkRows[0]?.id ?? 0}:${chunkRows[chunkRows.length - 1]?.id ?? 0}`;
+  await persistGraphCache(env, buildId, fingerprint, paragraphs, topology.edges);
 }
 
 async function cacheIsFresh(env: Env, fingerprint: string): Promise<boolean> {
   const cache = await first<{ fingerprint: string }>(
-    env.DB.prepare("SELECT fingerprint FROM graph_cache WHERE id = 1"),
+    env.GRAPH_DB.prepare("SELECT fingerprint FROM graph_page WHERE page = 1"),
   );
 
   return cache?.fingerprint === fingerprint;
 }
 
-function parseChunkVector(row: ChunkRow): ChunkVec {
-  return {
-    id: row.id,
-    item_id: row.item_id,
-    field: row.field,
-    text: row.text,
-    vec: JSON.parse(row.embedding) as number[],
-  };
-}
-
 function buildGraphTopology(nodes: ChunkVec[], cap: number, simThreshold: number): GraphTopology {
   const edges = buildExactKnnEdges(nodes, cap, simThreshold);
-  const adjacency = buildAdjacency(nodes, edges);
-  const degree = nodes.map((node) =>
-    edges.filter((edge) => edge.source === node.id || edge.target === node.id).length,
-  );
-
-  return { edges, degree, adjacency };
+  const indexById = new Map(nodes.map((node, index) => [node.id, index]));
+  const adjacency = nodes.map((): number[] => []);
+  for (const edge of edges) {
+    const source = indexById.get(edge.source)!;
+    const target = indexById.get(edge.target)!;
+    adjacency[source].push(target);
+    adjacency[target].push(source);
+  }
+  return { edges, degree: adjacency.map(neighbors => neighbors.length), adjacency };
 }
 
 function buildExactKnnEdges(nodes: ChunkVec[], cap: number, simThreshold: number): GraphEdge[] {
@@ -141,19 +84,6 @@ function buildExactKnnEdges(nodes: ChunkVec[], cap: number, simThreshold: number
   );
 }
 
-function buildAdjacency(nodes: ChunkVec[], edges: GraphEdge[]): number[][] {
-  const indexById = new Map(nodes.map((node, index) => [node.id, index]));
-  return nodes.map((node) =>
-    edges
-      .flatMap((edge) => {
-        if (edge.source === node.id) return [indexById.get(edge.target)];
-        if (edge.target === node.id) return [indexById.get(edge.source)];
-        return [];
-      })
-      .filter((index): index is number => index !== undefined),
-  );
-}
-
 function serializeGraphParagraphs(
   nodes: ChunkVec[],
   community: number[],
@@ -163,35 +93,10 @@ function serializeGraphParagraphs(
     id: node.id,
     item_id: node.item_id,
     field: node.field,
-    text: node.text.slice(0, 600),
+    text: node.text,
     community: community[index],
     degree: degree[index],
   }));
-}
-
-async function replaceGraphTables(
-  env: Env,
-  buildId: number,
-  paragraphs: GraphParagraph[],
-  edges: GraphEdge[],
-): Promise<void> {
-  await env.DB.prepare("DELETE FROM graph_paragraph").run();
-  await env.DB.prepare("DELETE FROM graph_link").run();
-  await env.DB.prepare("DELETE FROM item_recommendation").run();
-
-  for (const paragraph of paragraphs) {
-    await env.DB.prepare(
-      "INSERT INTO graph_paragraph (build_id, chunk_id, item_id, field, text, community, degree) VALUES (?, ?, ?, ?, ?, ?, ?)",
-    )
-      .bind(buildId, paragraph.id, paragraph.item_id, paragraph.field, paragraph.text, paragraph.community, paragraph.degree)
-      .run();
-  }
-
-  for (const edge of edges) {
-    await env.DB.prepare("INSERT INTO graph_link (src_chunk_id, dst_chunk_id, weight) VALUES (?, ?, ?)")
-      .bind(edge.source, edge.target, edge.weight)
-      .run();
-  }
 }
 
 async function persistItemRecommendations(env: Env, nodes: ChunkVec[], edges: GraphEdge[]): Promise<void> {
@@ -207,23 +112,27 @@ async function persistItemRecommendations(env: Env, nodes: ChunkVec[], edges: Gr
     bump(recScore, `${b}:${a}`, edge.weight);
   }
 
-  for (const [key, score] of recScore) {
-    const [a, b] = key.split(":").map(Number);
-    await env.DB.prepare("INSERT INTO item_recommendation (item_id, related_item_id, score) VALUES (?, ?, ?)")
-      .bind(a, b, score)
-      .run();
+  // Only the related-items query joins derived data to the main database.
+  // Replace it atomically, without one subrequest per pair.
+  const pairs = Array.from(recScore, ([key, score]) => [...key.split(":").map(Number), score]);
+  const statements = [env.DB.prepare("DELETE FROM item_recommendation")];
+  for (let i = 0; i < pairs.length; i += 1000) {
+    statements.push(env.DB.prepare(`INSERT INTO item_recommendation(item_id, related_item_id, score)
+      SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]'), json_extract(value, '$[2]')
+      FROM json_each(?)`).bind(JSON.stringify(pairs.slice(i, i + 1000))));
   }
+  await env.DB.batch(statements);
 }
 
 async function persistGraphCache(
   env: Env,
   buildId: number,
   fingerprint: string,
-  nodes: ChunkVec[],
   paragraphs: GraphParagraph[],
   edges: GraphEdge[],
 ): Promise<void> {
-  const titles = await env.DB.prepare("SELECT id, title, platform FROM item").all<{ id: number; title: string | null; platform: string }>();
+  const titles = await env.DB.prepare("SELECT id, title, platform FROM item WHERE id IN (SELECT value FROM json_each(?))")
+    .bind(JSON.stringify([...new Set(paragraphs.map(p => p.item_id))])).all<{ id: number; title: string | null; platform: string }>();
   const titleMap = new Map((titles.results ?? []).map((t) => [t.id, t]));
   const blob = JSON.stringify({
     build_id: buildId,
@@ -235,19 +144,10 @@ async function persistGraphCache(
     })),
     edges,
   });
-  const itemCount = new Set(nodes.map((nd) => nd.item_id)).size;
-  await env.DB.prepare(
-    `INSERT INTO graph_cache (id, build_id, blob, fingerprint, node_count, item_count, built_at)
-     VALUES (1, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(id) DO UPDATE SET build_id=excluded.build_id, blob=excluded.blob,
-       fingerprint=excluded.fingerprint, node_count=excluded.node_count,
-       item_count=excluded.item_count, built_at=excluded.built_at`,
-  )
-    .bind(buildId, blob, fingerprint, paragraphs.length, itemCount, isoNow())
-    .run();
+  await publishGraph(env.GRAPH_DB, fingerprint, blob);
 }
 
-function dot(a: number[], b: number[]): number {
+function dot(a: Float64Array, b: Float64Array): number {
   let s = 0;
   const len = Math.min(a.length, b.length);
   for (let i = 0; i < len; i++) s += a[i] * b[i];
