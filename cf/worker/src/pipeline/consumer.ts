@@ -268,27 +268,29 @@ async function enqueueNextIfWork(env: Env): Promise<void> {
 // transcript + metadata with the output language enforced. Result is stored in
 // item_translation (keyed by item+lang) and shown to every user.
 async function translateItem(env: Env, itemId: number, lang: string): Promise<void> {
-  const item = await first<ItemRow>(env.DB.prepare("SELECT * FROM item WHERE id = ?").bind(itemId));
-  const t = await loadTranscript(env, itemId);
   const fail = async (msg: string) => {
     await env.DB.prepare(
       "UPDATE item_translation SET status = 'error', error = ?, updated_at = ? WHERE item_id = ? AND lang = ?",
     ).bind(msg.slice(0, 2000), isoNow(), itemId, lang).run();
   };
-  if (!item || !t) return fail("item has no transcript to translate");
-  if (lang === "zh" && await sourceAlreadyChinese(env, itemId)) {
-    await env.DB.prepare(
-      `DELETE FROM item_translation
-        WHERE item_id = ? AND lang = ? AND status IN ('queued', 'processing')`,
-    ).bind(itemId, lang).run();
-    return;
-  }
-
-  await env.DB.prepare(
-    "UPDATE item_translation SET status = 'processing', error = NULL, updated_at = ? WHERE item_id = ? AND lang = ?",
-  ).bind(isoNow(), itemId, lang).run();
-
+  let preparing = true;
   try {
+    const item = await first<ItemRow>(env.DB.prepare("SELECT * FROM item WHERE id = ?").bind(itemId));
+    const t = await loadTranscript(env, itemId);
+    if (!item || !t) return fail("item has no transcript to translate");
+    if (lang === "zh" && await sourceAlreadyChinese(env, itemId)) {
+      await env.DB.prepare(
+        `DELETE FROM item_translation
+          WHERE item_id = ? AND lang = ? AND status IN ('queued', 'processing')`,
+      ).bind(itemId, lang).run();
+      return;
+    }
+
+    await env.DB.prepare(
+      "UPDATE item_translation SET status = 'processing', error = NULL, updated_at = ? WHERE item_id = ? AND lang = ?",
+    ).bind(isoNow(), itemId, lang).run();
+
+    preparing = false;
     const result = await runPipeline(env, {
       item_id: itemId,
       source_url: item.source_url,
@@ -330,7 +332,7 @@ async function translateItem(env: Env, itemId: number, lang: string): Promise<vo
     }
   } catch (err) {
     const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
-    if (isTransientCapacity(msg)) {
+    if (!preparing && isTransientCapacity(msg)) {
       await env.DB.prepare(
         "UPDATE item_translation SET status = 'queued', error = NULL, updated_at = ? WHERE item_id = ? AND lang = ?",
       ).bind(isoNow(), itemId, lang).run();

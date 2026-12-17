@@ -19,6 +19,12 @@ async function store(env: Env, item: number, kind: string, value: unknown): Prom
   let saved = await env.CONTENT.get(key);
   if (!saved) {
     await env.CONTENT.put(key, data, { onlyIf: { etagDoesNotMatch: "*" } });
+    // A global deletion may have listed an empty prefix during the upload.
+    // Only remove objects if the parent is gone, never on a lost update alone.
+    if (!await env.DB.prepare("SELECT id FROM item WHERE id=?").bind(item).first()) {
+      await env.CONTENT.delete(key);
+      throw new Error(`Item ${item} removed during content upload`);
+    }
     saved = await env.CONTENT.get(key);
   }
   if (!saved || await saved.text() !== data) throw new Error(`Content verification failed for item ${item}`);

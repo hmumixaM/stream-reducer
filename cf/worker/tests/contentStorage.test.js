@@ -90,3 +90,25 @@ it("uses immutable R2 checkpoints for new transcripts and refuses a corrupt obje
   objects.set(key, "{}");
   await expect(loadTranscript(env, 1)).rejects.toThrow("invalid transcript");
 });
+
+it("removes a late upload when a global delete already purged the prefix", async () => {
+  const { env, db, objects } = setup();
+  env.CONTENT.delete = async key => objects.delete(key);
+  env.CONTENT.put.mockImplementationOnce(async (key, value) => {
+    db.exec("DELETE FROM item WHERE id=1");
+    objects.set(key, value);
+  });
+  await expect(saveTranscript(env, 1, { language: "en", source: "native", text: "test", segments: [] }))
+    .rejects.toThrow("removed during content upload");
+  expect(objects.size).toBe(0);
+});
+
+vi.mock("../src/pipeline/container", () => ({}));
+it("makes an unreadable translation checkpoint retryable", async () => {
+  const { env, db } = setup();
+  const { handleMessage } = await import("../src/pipeline/consumer");
+  db.exec(`UPDATE transcript SET body_key='missing';
+    INSERT INTO item_translation(item_id,lang,status) VALUES(1,'en','queued')`);
+  await expect(handleMessage(env, { kind: "translate", item_id: 1, lang: "en" })).rejects.toThrow("invalid transcript");
+  expect(db.prepare("SELECT status FROM item_translation").get().status).toBe("error");
+});
