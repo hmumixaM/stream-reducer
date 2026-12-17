@@ -95,6 +95,7 @@ describe("fetchBilibiliEntries", () => {
     expect(mocks.fetchFeedEntries).toHaveBeenCalledWith(
       expect.anything(),
       "https://space.bilibili.com/30201875/video",
+      300,
     );
     expect(entries).toEqual([
       expect.objectContaining({

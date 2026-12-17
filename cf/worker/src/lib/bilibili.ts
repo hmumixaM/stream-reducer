@@ -125,7 +125,7 @@ async function fetchBilibiliListEntries(env: Env, src: BiliSource): Promise<Feed
 }
 
 // Fetch recent entries for a bilibili source. Returns newest-first.
-export async function fetchBilibiliEntries(env: Env, src: BiliSource): Promise<FeedEntry[]> {
+export async function fetchBilibiliEntries(env: Env, src: BiliSource, limit = 300): Promise<FeedEntry[]> {
   if (src.kind === "season" || src.kind === "series") {
     return fetchBilibiliListEntries(env, src);
   }
@@ -135,6 +135,6 @@ export async function fetchBilibiliEntries(env: Env, src: BiliSource): Promise<F
   // container, matching the reliable list path and the actual download egress.
   const { fetchFeedEntries } = await import("../pipeline/container");
   return containerFeedEntries(
-    await fetchFeedEntries(env, `https://space.bilibili.com/${src.mid}/video`),
+    await fetchFeedEntries(env, `https://space.bilibili.com/${src.mid}/video`, limit),
   );
 }

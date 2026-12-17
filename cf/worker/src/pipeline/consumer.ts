@@ -20,7 +20,7 @@ import {
   type PipelineResult,
   type ProgressEvent,
 } from "./container";
-import { pollSubscription } from "./subscriptions";
+import { pollSubscription, type PollFeeds } from "./subscriptions";
 import { buildGraph } from "./graph_build";
 import { cacheGraphVectors } from "./graphStorage";
 import { isTransientCapacity } from "./transient";
@@ -64,9 +64,14 @@ export async function handleMessage(
       if (source) await generateReadingSummary(env, source, msg.lang === "zh" || msg.lang === "en" ? msg.lang : "");
       return;
     }
-    case "poll":
-      await pollSubscription(env, msg.subscription_id, msg.force ?? false, enqueuedAt);
+    case "poll": {
+      // Only the retrieved feed is shared, never follow state or user data.
+      const feeds: PollFeeds = new Map();
+      for (const id of [msg.subscription_id, ...(msg.additional_subscription_ids ?? [])]) {
+        await pollSubscription(env, id, msg.force ?? false, enqueuedAt, feeds);
+      }
       return;
+    }
     case "release_containers":
       for (const key of msg.keys) await releaseContainerKey(env, key);
       return;

@@ -140,7 +140,9 @@ before switching its D1 reference. Keep both stores together for recovery.
 Once any keys are populated, roll back only to a build with these readers.
 
 The 15-minute scheduler sends `content_tier` through the pipeline queue.
-Starting at 6.5 GB it checks 24 items per pass, increasing to 64 at 8.5 GB.
+Starting at 4.8 GB it checks 24 items per pass, increasing to 64 at 8.5 GB.
+This leaves about 200 MB for the graph database within the account's first
+5 GB of D1 storage. Other databases also count toward that allowance.
 It moves completed transcripts and search passages below the graph window
 to R2 without model calls. It skips in-flight rows and revisits them on the
 next pass. Inspect `content_tier` for the last active cursor and database size.
@@ -235,6 +237,13 @@ ingest pipeline calls will fail locally but the rest of the API works.
 | Dedup (one item, many libraries, waiting/done) | `src/lib/ingest.ts` + `user_item` join in `migrations/0001_init.sql`; the per-user `waiting` badge surfaces in Browse/Library (`components/ItemCard.tsx`, `pages/Browse.tsx`) |
 | Gemini summary endpoint | `vars.LLM_BASE_URL` + `GEMINI_API_KEY` (used in `cf/pipeline/llm.py`) |
 | OpenRouter STT (unchanged) | `cf/pipeline/llm.py` `transcribe_chunk` |
+
+Scheduled polls group up to four due follows with the same channel and cursor.
+Only successful nonempty feed results for the same URL and cursor are reused
+within that queue message. User libraries, windows and leases stay independent.
+YouTube channels and Bilibili uploaders check 15 entries first. If the cursor
+is absent, the poll uses the usual 300-entry limit. Initial and forced refreshes
+still use that full limit. The recorded entry count describes the page read.
 
 Existing URL-keyed subscriptions are migrated after `0010_channels.sql` is
 deployed. Admins first call

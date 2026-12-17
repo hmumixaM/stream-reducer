@@ -216,10 +216,20 @@ async function applePageFeedUrl(pageUrl: string): Promise<string | null> {
 // poll's duration floor + publish-date window still apply).
 const YT_CHANNEL_FEED_RE = /youtube\.com\/feeds\/videos\.xml\?channel_id=(UC[0-9A-Za-z_-]+)/i;
 
-export async function fetchFeed(env: Env, feedUrl: string): Promise<ParsedFeed> {
+// A short page is sufficient only when we can prove it overlaps the
+// previous poll. Missing or deleted cursors require the usual backfill.
+export async function fetchFeed(env: Env, feedUrl: string, cursor?: string): Promise<ParsedFeed> {
+  if (cursor && (YT_CHANNEL_FEED_RE.test(feedUrl) || parseBilibiliUrl(feedUrl)?.kind === "space")) {
+    const head = await readFeed(env, feedUrl, 15);
+    if (head.entries.some(entry => entry.guid === cursor)) return head;
+  }
+  return readFeed(env, feedUrl);
+}
+
+async function readFeed(env: Env, feedUrl: string, limit = 300): Promise<ParsedFeed> {
   const bili = parseBilibiliUrl(feedUrl);
   if (bili) {
-    const entries = await fetchBilibiliEntries(env, bili);
+    const entries = await fetchBilibiliEntries(env, bili, limit);
     return { title: null, entries };
   }
 
@@ -236,7 +246,7 @@ export async function fetchFeed(env: Env, feedUrl: string): Promise<ParsedFeed> 
   if (ytChannel) {
     const channelUrl = `https://www.youtube.com/channel/${ytChannel[1]}/videos`;
     const { fetchFeedEntries } = await import("../pipeline/container");
-    const raw = await fetchFeedEntries(env, channelUrl);
+    const raw = await fetchFeedEntries(env, channelUrl, limit);
     const entries: FeedEntry[] = raw
       .filter((e) => e.external_id)
       .map((e) => ({

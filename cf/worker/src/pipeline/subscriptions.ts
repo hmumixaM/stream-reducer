@@ -127,11 +127,14 @@ async function recordPollError(env: Env, subId: number, err: unknown): Promise<v
     .run();
 }
 
+export type PollFeeds = Map<string, Awaited<ReturnType<typeof fetchFeed>>>;
+
 export async function pollSubscription(
   env: Env,
   subId: number,
   force = false,
   requestedAt?: Date,
+  feeds?: PollFeeds,
 ): Promise<number> {
   const sub = await first<PollSubscriptionRow>(
     env.DB.prepare(
@@ -161,6 +164,8 @@ export async function pollSubscription(
     env,
     subId,
     healedSub.channel_feed_url ?? healedSub.feed_url,
+    force ? null : healedSub.last_seen_guid,
+    feeds,
   );
   if (!feed) return 0;
   if (!feed.entries.length) {
@@ -259,9 +264,17 @@ async function fetchSubscriptionFeed(
   env: Env,
   subId: number,
   feedUrl: string,
+  cursor: string | null,
+  feeds?: PollFeeds,
 ): Promise<{ title: string | null; entries: FeedEntry[] } | null> {
   try {
-    return await fetchFeed(env, feedUrl);
+    if (!cursor) return await fetchFeed(env, feedUrl);
+    const key = JSON.stringify([feedUrl, cursor]);
+    const cached = feeds?.get(key);
+    if (cached) return cached;
+    const feed = await fetchFeed(env, feedUrl, cursor);
+    if (feed.entries.length) feeds?.set(key, feed);
+    return feed;
   } catch (err) {
     // A container-pool blip (all slots busy, or a cold start reset by
     // blockConcurrencyWhile) says nothing about the feed's health, so don't brand
@@ -446,6 +459,8 @@ async function recordPollSuccess(
 
   if (sub.channel_id != null) {
     const imageUrl = feed.entries.find((entry) => entry.thumbnail)?.thumbnail ?? null;
+    if ((!feed.title || feed.title === sub.channel_title) &&
+        (!imageUrl || imageUrl === sub.channel_image_url)) return;
     await env.DB.prepare(
       `UPDATE channel
           SET title = COALESCE(NULLIF(?, ''), title),
@@ -470,7 +485,7 @@ export async function pollDueSubscriptions(env: Env): Promise<void> {
   const now = Date.now();
   const subs = await env.DB.prepare(
     `SELECT subscription.id, subscription.interval_minutes, subscription.last_checked_at,
-            subscription.poll_queued_at
+            subscription.poll_queued_at, subscription.channel_id, subscription.last_seen_guid
        FROM subscription
        LEFT JOIN channel ON channel.id = subscription.channel_id
       WHERE COALESCE(channel.feed_url, subscription.feed_url) IS NOT NULL`,
@@ -479,15 +494,33 @@ export async function pollDueSubscriptions(env: Env): Promise<void> {
     interval_minutes: number;
     last_checked_at: string | null;
     poll_queued_at: string | null;
+    channel_id: number | null;
+    last_seen_guid: string | null;
   }>();
+  const due = new Map<string, number[]>();
   for (const s of subs.results ?? []) {
     const last = s.last_checked_at ? new Date(s.last_checked_at).getTime() : 0;
     if (now - last < s.interval_minutes * 60 * 1000) continue;
     if (s.poll_queued_at && now - new Date(s.poll_queued_at).getTime() < POLL_QUEUE_LEASE_MS) continue;
-    await env.DB.prepare("UPDATE subscription SET poll_queued_at = ? WHERE id = ?")
-      .bind(isoNow(), s.id)
-      .run();
-    await env.PIPELINE.send({ kind: "poll", subscription_id: s.id });
+    const key = s.channel_id && s.last_seen_guid
+      ? JSON.stringify([s.channel_id, s.last_seen_guid]) : String(s.id);
+    const ids = due.get(key) ?? [];
+    ids.push(s.id);
+    due.set(key, ids);
+  }
+  // Bound per-message work for channels with many followers. Each follow
+  // retains its own lease and is rechecked by the consumer on redelivery.
+  for (const ids of due.values()) {
+    for (let start = 0; start < ids.length; start += 4) {
+      const group = ids.slice(start, start + 4);
+      const placeholders = group.map(() => "?").join(",");
+      await env.DB.prepare(`UPDATE subscription SET poll_queued_at = ? WHERE id IN (${placeholders})`)
+        .bind(isoNow(), ...group).run();
+      await env.PIPELINE.send({
+        kind: "poll", subscription_id: group[0],
+        ...(group.length > 1 ? { additional_subscription_ids: group.slice(1) } : {}),
+      });
+    }
   }
 }
 

@@ -41,10 +41,10 @@ function setup() {
 it("automatically moves verified bodies above the watermark and keeps active graph text inline", async () => {
   const { db, env, setSize } = setup();
   const before = await loadTranscript(env, 1);
-  setSize(6_499_999_999);
+  setSize(4_799_999_999);
   await tierContent(env);
   expect(env.CONTENT.put).not.toHaveBeenCalled();
-  setSize(6_500_000_000);
+  setSize(4_800_000_000);
   await tierContent(env);
   expect(db.prepare("SELECT text,segments FROM transcript").get()).toEqual({ text: "", segments: "[]" });
   expect(await loadTranscript(env, 1)).toEqual(before);

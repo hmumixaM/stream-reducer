@@ -108,7 +108,7 @@ export async function tierContent(env: Env): Promise<void> {
   const { meta, results: [state] } = await env.DB.prepare("SELECT after_item FROM content_tier WHERE id=1")
     .all<{ after_item: number }>();
   const bytes = meta.size_after;
-  if (!(bytes >= 6_500_000_000)) return;
+  if (!(bytes >= 4_800_000_000)) return;
   const limit = bytes >= 8_500_000_000 ? 64 : 24;
   const { results } = await env.DB.prepare(`SELECT id,status FROM item WHERE id>? ORDER BY id LIMIT ?`)
     .bind(state.after_item, limit).all<{ id: number; status: string }>();
