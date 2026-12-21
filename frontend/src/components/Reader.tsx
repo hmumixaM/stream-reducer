@@ -125,10 +125,11 @@ export function ReaderHeader({ title, originalTitle, source, sourceUrl, sourceLi
 
 export function ReaderTabs({ view, onChange, zh, children }: { view: ReaderView; onChange: (view: ReaderView) => void; zh: boolean; children: ReactNode }) {
   const id = useId();
+  const tabList = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const select = (value: ReaderView) => {
-    // A pinned tab can be used far into a transcript. Start the new view at its first paragraph.
-    if (panel.current && panel.current.getBoundingClientRect().top < 0) {
+    // The sticky tabs can obscure the first controls even while the panel is on screen.
+    if (panel.current && tabList.current && panel.current.getBoundingClientRect().top < tabList.current.getBoundingClientRect().bottom) {
       panel.current.scrollIntoView({ block: "start" });
     }
     onChange(value);
@@ -139,7 +140,7 @@ export function ReaderTabs({ view, onChange, zh, children }: { view: ReaderView;
     { value: "sources", label: zh ? "原文与引用" : "Original & sources" },
   ];
   return <>
-    <div className="content-reader-tabs" role="tablist" aria-label={zh ? "阅读层次" : "Reading views"}>
+    <div ref={tabList} className="content-reader-tabs" role="tablist" aria-label={zh ? "阅读层次" : "Reading views"}>
       {tabs.map((tab, index) => <button key={tab.value} type="button" role="tab" id={`${id}-${tab.value}`} aria-controls={`${id}-panel`} aria-selected={view === tab.value} tabIndex={view === tab.value ? 0 : -1} className={cn("content-reader-tab", view === tab.value && "is-active")} onClick={() => select(tab.value)} onKeyDown={event => {
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
         event.preventDefault();

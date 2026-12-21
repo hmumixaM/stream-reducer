@@ -122,6 +122,16 @@ try {
   await anon.context.close();
 
   const signed = await setup({ authed: true, preferred: 'en' }); const a = signed.page;
+  await a.setViewportSize({ width: 390, height: 320 });
+  await a.goto(base + '/bulletin/1?view=overview');
+  await a.getByRole('button', { name: 'Show 3 more points' }).click();
+  const panel = a.getByRole('tabpanel');
+  await panel.evaluate(el => window.scrollBy(0, el.getBoundingClientRect().top - 30));
+  await a.getByRole('tab', { name: 'Read', exact: true }).click();
+  const depth = await a.getByRole('group', { name: 'Reading depth' }).boundingBox();
+  const tabs = await a.getByRole('tablist').boundingBox();
+  assert(depth.y >= tabs.y + tabs.height, 'sticky tabs cover the reading controls');
+  await a.setViewportSize({ width: 1440, height: 1000 });
   await a.goto(base + '/rss/articles/2');
   await a.getByRole('heading', { name: 'English article edition', exact: true }).waitFor();
   assert.equal(await a.getByRole('combobox', { name: 'Translate to another language' }).count(), 0);

@@ -354,11 +354,15 @@ function SaveBulletin({ item, zh, userId }: { item: BulletinCardItem; zh: boolea
         if (!added.some(entry => entry.id === item.id)) throw new Error("Missing library item");
       }
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       // Keep the reader's place. Refreshing every page of a long feed can shift it.
       const feedKey = ["bulletin", "feed", userId];
+      const feeds = { queryKey: [...feedKey, { saved: false }] };
+      // Ignore stale snapshots, including next-page loads built on the old pages.
+      // Leave first loads alone. The scroll observer resumes pagination when idle.
+      await client.cancelQueries({ ...feeds, predicate: query => !!query.state.data });
       client.setQueriesData<InfiniteData<BulletinFeed>>(
-        { queryKey: [...feedKey, { saved: false }] },
+        feeds,
         data => data && ({
           ...data,
           pages: data.pages.map(page => ({

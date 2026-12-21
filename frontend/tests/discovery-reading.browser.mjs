@@ -105,11 +105,19 @@ try {
   await page.getByRole("combobox", { name: "Platform" }).selectOption("");
   await button("Save to library").click();
   await page.getByRole("alert").waitFor();
+  // A refresh started before the save can still return the old bookmark state.
+  const delayed = Promise.withResolvers();
+  await page.route("**/api/bulletin/feed*", route => delayed.resolve(route), { times: 1 });
+  await button("Refresh bulletins").click();
+  const refresh = await delayed.promise;
   await button("Save to library").click();
   await page.locator("article").first().getByRole("button", { name: "Saved" }).waitFor();
+  await refresh.fulfill({ json: { items: [bulletin, article] } });
+  await refresh.request().response().then(response => response.finished());
   // Article and video IDs can be identical. Saving one must not mark the other.
   await button("Save article").click();
   await page.locator("article").last().getByRole("button", { name: "Saved" }).waitFor();
+  assert.equal(await page.getByRole("article").getByRole("button", { name: "Saved" }).count(), 2);
   await layout(320);
   await page.getByRole("searchbox").fill("Space & AI");
   await link("Track “Space & AI”").click();
