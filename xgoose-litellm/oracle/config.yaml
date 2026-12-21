@@ -68,6 +68,30 @@ model_list:
       max_retries: 0
       num_retries: 0
       reasoning_effort: medium
+  - model_name: gpt-6.3-astra
+    model_info:
+      supports_reasoning: true
+      supports_tool_choice: true
+    litellm_params:
+      allowed_openai_params: [tool_choice]
+      model: openai/responses/gpt-6.3-astra
+      api_base: http://vertex-relay:8080/hosted/openai/v1
+      api_key: os.environ/HOSTED_RELAY_KEY
+      max_retries: 0
+      num_retries: 0
+      reasoning_effort: medium
+  - model_name: gpt-6.2-sol
+    model_info:
+      supports_reasoning: true
+      supports_tool_choice: true
+    litellm_params:
+      allowed_openai_params: [tool_choice]
+      model: openai/responses/gpt-6.2-sol
+      api_base: http://vertex-relay:8080/hosted/openai/v1
+      api_key: os.environ/HOSTED_RELAY_KEY
+      max_retries: 0
+      num_retries: 0
+      reasoning_effort: medium
   - model_name: claude-haiku-5-5
     litellm_params:
       model: anthropic/claude-haiku-5-5

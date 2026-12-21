@@ -7,7 +7,7 @@ from litellm.proxy._types import UserAPIKeyAuth
 
 REDUCER_MODELS = {"gemini-3.8-flash", "gemini-3.8-flash-rightcode", "gemini-3.7-flash", "gemini-3.5-flash-vertex"}
 HOSTED_MODELS = {
-    "luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6.2-astra",
+    "luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.2-sol",
     "claude-haiku-5-5", "claude-sonnet-5-5", "deepseek-flash", "deepseek-purge",
 }
 HOSTED_FIELDS = {

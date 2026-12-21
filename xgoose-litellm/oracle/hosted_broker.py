@@ -6,7 +6,7 @@ from urllib.parse import urlsplit
 
 import requests
 
-OPENAI_MODELS = {"gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6.2-astra"}
+OPENAI_MODELS = {"gpt-6-luna", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-astra", "gpt-6.2-astra", "gpt-6.3-astra", "gpt-6.2-sol"}
 ANTHROPIC_MODELS = {"claude-haiku-5-5", "claude-sonnet-5-5"}
 ROUTES = {
     "/hosted/openai/v1/chat/completions": ("https://api.openai.com/v1/chat/completions", OPENAI_MODELS, "OPENAI_API_KEY"),

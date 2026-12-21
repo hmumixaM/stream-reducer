@@ -114,12 +114,17 @@ class RelayTests(unittest.TestCase):
 
     @patch.dict("os.environ", {
         "HOSTED_RELAY_KEY": "hosted-relay-test-key",
+        "OPENAI_API_KEY": "dummy-openai",
         "DEEPSEEK_API_KEY": "dummy-deepseek",
         "YETA_API_KEY": "dummy-yeta",
     })
     @patch("hosted_broker.requests.Session.post", return_value=Response())
-    def test_deepseek_routes_use_their_own_fixed_provider_and_key(self, post):
+    def test_hosted_routes_use_their_own_fixed_provider_and_key(self, post):
         routes = [
+            ("/hosted/openai/v1/responses", "gpt-6.3-astra",
+             "https://api.openai.com/v1/responses", "dummy-openai"),
+            ("/hosted/openai/v1/responses", "gpt-6.2-sol",
+             "https://api.openai.com/v1/responses", "dummy-openai"),
             ("/hosted/deepseek/chat/completions", "deepseek-flash",
              "https://api.deepseek.com/chat/completions", "dummy-deepseek"),
             ("/hosted/yeta/v1/responses", "deepseek-v4.1-flash-uncensored",
