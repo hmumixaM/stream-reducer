@@ -1,18 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient, type InfiniteData } from "@tanstack/react-query";
 import {
   ArrowDown,
-  ArrowUpRight,
+  Bookmark,
   Check,
   Newspaper,
+  Plus,
+  Radar,
   RefreshCw,
   Search,
   Settings2,
+  X,
 } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
-import { api, type BulletinCardItem } from "@/lib/api";
+import { api, type BulletinCardItem, type BulletinFeed } from "@/lib/api";
 import { useMe } from "@/lib/auth";
 import { dateLabel } from "@/lib/bulletin";
+import { rssApi } from "@/lib/rss";
 import {
   supportsInfiniteScroll,
   useInfiniteScroll,
@@ -24,16 +28,22 @@ import { EmptyState, ErrorState, PageHeader } from "@/components/shell";
 
 export function Bulletin() {
   const me = useMe();
-  const zh = me.data?.user?.preferred_language === "zh";
+  const userId = me.data?.user?.id;
+  const language = me.data?.user?.preferred_language;
+  const zh = language === "zh";
   const [params, setParams] = useSearchParams();
   const q = params.get("q") || "";
-  const platform = params.get("platform") || "";
-  const source = params.get("source") || "";
+  // Source IDs refer to article feeds only, including in older shared links.
+  const platform = params.get("platform") || (params.get("source") ? "article" : "");
+  const source = platform === "article" ? params.get("source") || "" : "";
   const saved = params.get("saved") === "true";
+  const filtered = !!(q || platform || saved);
   const [search, setSearch] = useState(q);
-  useEffect(() => setSearch(q), [q]);
   useEffect(() => {
-    if (search === q) return;
+    setSearch(current => current.trim() === q ? current : q);
+  }, [q]);
+  useEffect(() => {
+    if (search.trim() === q) return;
     const timer = window.setTimeout(() => {
       setParams(
         (previous) => {
@@ -51,23 +61,21 @@ export function Bulletin() {
     setParams(
       (previous) => {
         const next = new URLSearchParams(previous);
+        if (name === "platform" && value !== "article") next.delete("source");
         if (value) next.set(name, value);
         else next.delete(name);
         return next;
       },
       { replace: true },
     );
+  const clearFilters = () => {
+    setSearch("");
+    const next = new URLSearchParams(params);
+    for (const name of ["q", "platform", "source", "saved"]) next.delete(name);
+    setParams(next, { replace: true });
+  };
   const feed = useInfiniteQuery({
-    queryKey: [
-      "bulletin",
-      "feed",
-      me.data?.user?.id,
-      zh,
-      q,
-      platform,
-      saved,
-      source,
-    ],
+    queryKey: ["bulletin", "feed", userId, { language, q, platform, saved, source }],
     queryFn: ({ pageParam }) =>
       api.listBulletins({ cursor: pageParam, q, platform, saved, source }),
     initialPageParam: undefined as string | undefined,
@@ -102,45 +110,67 @@ export function Bulletin() {
 
   return (
     <div className="bulletin-desk mx-auto max-w-5xl pb-14">
-      <PageHeader title={zh ? "简报" : "Bulletin"} subtitle={zh ? "来自你关注和收藏的来源。先读重点，再深入了解。" : "The key ideas from the sources you follow and save. Read at your own depth."} actions={<>
-        <Link to="/subscriptions?tab=articles" className="reader-control">{zh ? "关注来源" : "Follow sources"}</Link>
-        <Link to="/preferences" className="reader-control"><Settings2 size={15} />{zh ? "阅读偏好" : "Reading preferences"}</Link>
-      </>} />
+      <PageHeader
+        title={zh ? "简报" : "Bulletin"}
+        subtitle={zh ? "你关注和收藏的视频、播客与文章。" : "Videos, podcasts and articles you follow or save."}
+        actions={<>
+          <Link to="/subscriptions?tab=discover" className="reader-control border bg-card">
+            <Plus size={16} />{zh ? "关注来源" : "Follow sources"}
+          </Link>
+          <Link to="/preferences" className="reader-control text-muted-foreground">
+            <Settings2 size={16} />{zh ? "阅读偏好" : "Preferences"}
+          </Link>
+        </>}
+      />
 
       <div className="desk-toolbar">
         <div
-          className="flex gap-1"
+          className="flex items-center gap-1"
+          role="group"
           aria-label={zh ? "内容范围" : "Content scope"}
         >
           <button
             className={cn("desk-tab", !saved && "is-active")}
+            aria-pressed={!saved}
             onClick={() => setFilter("saved", "")}
           >
             {zh ? "全部简报" : "All bulletins"}
           </button>
           <button
-            className={cn("desk-tab", saved && "is-active")}
+            className={cn("desk-tab inline-flex items-center gap-1.5", saved && "is-active")}
+            aria-pressed={saved}
             onClick={() => setFilter("saved", "true")}
           >
-            {zh ? "知识库" : "My library"}
+            <Bookmark size={14} />{zh ? "已收藏" : "Saved"}
           </button>
         </div>
-        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
-          <div className="relative min-w-[150px] flex-1 sm:max-w-[240px]">
-            <Search className="absolute left-3 top-2.5 h-4 w-4 text-muted-foreground" />
+        <button
+          className="desk-icon-button ml-auto inline-flex h-11 w-11 items-center justify-center"
+          onClick={() => feed.refetch()}
+          disabled={feed.isFetching}
+          aria-label={zh ? "刷新简报" : "Refresh bulletins"}
+          title={zh ? "刷新简报" : "Refresh bulletins"}
+        >
+          <RefreshCw size={16} className={feed.isFetching ? "animate-spin" : ""} />
+        </button>
+        <div className="flex min-w-[min(100%,22rem)] flex-1 items-center justify-end gap-2">
+          <div className="relative min-w-0 flex-1 lg:max-w-[320px]">
+            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
+              type="search"
+              maxLength={200}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder={zh ? "搜索标题或来源" : "Search title or source"}
+              placeholder={zh ? "标题或来源" : "Title or source"}
               aria-label={zh ? "搜索简报" : "Search bulletins"}
-              className="bg-transparent pl-9"
+              className="h-11 bg-card pl-9 text-base sm:text-sm"
             />
           </div>
           <Select
             value={platform}
             onChange={(event) => setFilter("platform", event.target.value)}
             aria-label={zh ? "平台" : "Platform"}
-            className="w-auto max-w-[145px] bg-transparent"
+            className="h-11 w-[43%] max-w-[150px] bg-card px-2"
           >
             <option value="">{zh ? "所有平台" : "All platforms"}</option>
             <option value="youtube">YouTube</option>
@@ -149,34 +179,32 @@ export function Bulletin() {
             <option value="apple_podcast">Apple Podcasts</option>
             <option value="rss">RSS / Podcast</option>
             <option value="article">
-              {zh ? "文章 / Folo" : "Articles / Folo"}
+              {zh ? "文章" : "Articles"}
             </option>
           </Select>
-          <button
-            className="desk-icon-button"
-            onClick={() => feed.refetch()}
-            disabled={feed.isFetching}
-            aria-label={zh ? "刷新简报" : "Refresh bulletins"}
-          >
-            <RefreshCw
-              size={15}
-              className={feed.isFetching ? "animate-spin" : ""}
-            />
-          </button>
         </div>
       </div>
-      {source && (
-        <p className="mt-4 text-sm text-muted-foreground">
-          {zh
-            ? "正在查看所选文章来源。"
-            : "Showing the selected article source."}
-          <button
-            className="ml-3 min-h-11 text-primary hover:underline"
-            onClick={() => setFilter("source", "")}
-          >
-            {zh ? "查看全部来源" : "All sources"}
-          </button>
-        </p>
+      {(source || search.trim()) && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3">
+          {source && (
+            <button
+              className="reader-control bg-accent"
+              onClick={() => setFilter("source", "")}
+              aria-label={zh ? "清除文章来源筛选" : "Clear article source filter"}
+            >
+              {zh ? "只看所选来源" : "Selected article source"}<X size={14} />
+            </button>
+          )}
+          {search.trim() && (
+            <Link
+              to={`/research?${new URLSearchParams({ view: "setup", topic: search.trim() })}`}
+              className="reader-control ml-auto min-w-0 max-w-full text-primary"
+            >
+              <Radar size={16} className="shrink-0" />
+              <span className="truncate">{zh ? `追踪「${search.trim()}」` : `Track “${search.trim()}”`}</span>
+            </Link>
+          )}
+        </div>
       )}
       {feed.isLoading ? (
         <div
@@ -201,7 +229,7 @@ export function Bulletin() {
         <EmptyState
           icon={<Newspaper size={22} />}
           title={
-            q || platform || saved
+            filtered
               ? zh
                 ? "没有匹配的简报"
                 : "No matching bulletins"
@@ -210,17 +238,27 @@ export function Bulletin() {
                 : "Your first bulletin starts with a source"
           }
           description={
-            zh
-              ? "关注视频、播客或文章来源，处理完成后会出现在这里。"
-              : "Follow video, podcast or article sources. New summaries appear here automatically."
+            q || platform
+              ? zh ? "换个关键词，或清除筛选查看全部简报。" : "Try a different keyword or clear the filters to see all bulletins."
+              : saved
+                ? zh ? "点按简报上的书签即可收藏。" : "Select the bookmark on a bulletin to save it here."
+                : zh ? "关注感兴趣的频道或专栏，新简报会自动出现在这里。" : "Follow a channel or newsletter to see new summaries here."
           }
           action={
-            <Link to="/subscriptions">
-              <Button variant="outline">
-                {zh ? "浏览来源" : "Explore sources"}
-                <ArrowUpRight size={14} />
+            filtered ? (
+              <Button className="min-h-11" variant="outline" onClick={clearFilters}>
+                {zh ? "清除筛选" : "Clear filters"}
               </Button>
-            </Link>
+            ) : (
+              <div className="flex flex-wrap justify-center gap-2">
+                <Link to="/subscriptions?tab=discover" className="reader-control bg-primary text-primary-foreground">
+                  {zh ? "浏览来源" : "Explore sources"}
+                </Link>
+                <Link to="/research?view=setup" className="reader-control border">
+                  <Radar size={15} />{zh ? "追踪主题" : "Track a topic"}
+                </Link>
+              </div>
+            )
           }
         />
       ) : (
@@ -229,8 +267,8 @@ export function Bulletin() {
             <section key={date} className="desk-day">
               <div className="desk-day-label">
                 <span>{date}</span>
-                <span className="text-muted-foreground/60">
-                  {entries.length} {zh ? "篇" : "stories"}
+                <span className="text-muted-foreground">
+                  {entries.length} {zh ? "篇" : entries.length === 1 ? "story" : "stories"}
                 </span>
               </div>
               <div className="desk-timeline">
@@ -239,6 +277,7 @@ export function Bulletin() {
                     key={`${item.content_type || "media"}:${item.id}`}
                     item={item}
                     zh={zh}
+                    saveAction={userId && <SaveBulletin item={item} zh={zh} userId={userId} />}
                   />
                 ))}
               </div>
@@ -300,5 +339,74 @@ export function Bulletin() {
         </div>
       )}
     </div>
+  );
+}
+
+function SaveBulletin({ item, zh, userId }: { item: BulletinCardItem; zh: boolean; userId: number }) {
+  const client = useQueryClient();
+  const article = item.content_type === "article";
+  const save = useMutation({
+    mutationFn: async () => {
+      if (article) {
+        await rssApi(`/articles/${item.id}`, { saved: true }, "PATCH");
+      } else {
+        const added = await api.addItems([item.source_url]);
+        if (!added.some(entry => entry.id === item.id)) throw new Error("Missing library item");
+      }
+    },
+    onSuccess: () => {
+      // Keep the reader's place. Refreshing every page of a long feed can shift it.
+      const feedKey = ["bulletin", "feed", userId];
+      client.setQueriesData<InfiniteData<BulletinFeed>>(
+        { queryKey: [...feedKey, { saved: false }] },
+        data => data && ({
+          ...data,
+          pages: data.pages.map(page => ({
+            ...page,
+            items: page.items.map(entry =>
+              entry.id === item.id && (entry.content_type === "article") === article
+                ? { ...entry, saved: true }
+                : entry,
+            ),
+          })),
+        }),
+      );
+      client.invalidateQueries({ queryKey: [...feedKey, { saved: true }] });
+      if (article) {
+        client.invalidateQueries({ queryKey: ["rss"] });
+      } else {
+        client.invalidateQueries({ queryKey: ["bulletin", item.id] });
+        client.invalidateQueries({ queryKey: ["item", item.id] });
+        client.invalidateQueries({ queryKey: ["items"] });
+        client.invalidateQueries({ queryKey: ["browse"] });
+      }
+    },
+  });
+  const label = item.saved
+    ? zh ? "已收藏" : "Saved"
+    : save.isPending
+      ? zh ? "收藏中…" : "Saving…"
+      : article
+        ? zh ? "收藏文章" : "Save article"
+        : zh ? "加入知识库" : "Save to library";
+  return (
+    <>
+      <button
+        type="button"
+        className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-md px-2 text-xs hover:bg-accent disabled:cursor-default disabled:text-primary disabled:hover:bg-transparent"
+        onClick={() => save.mutate()}
+        disabled={item.saved || save.isPending}
+        aria-label={label}
+        title={label}
+      >
+        {save.isPending ? <RefreshCw size={16} className="animate-spin" /> : <Bookmark size={17} className={item.saved ? "fill-current" : ""} />}
+        <span className="hidden sm:inline">{label}</span>
+      </button>
+      {save.isError && !item.saved && (
+        <span role="alert" className="w-full text-danger">
+          {zh ? "收藏失败，请点按书签重试。" : "Couldn’t save. Select the bookmark to retry."}
+        </span>
+      )}
+    </>
   );
 }

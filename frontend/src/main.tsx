@@ -9,6 +9,9 @@ import { sessionSnapshot } from "@/lib/session";
 import { MIRROR } from "@/lib/mirror";
 import { PublicHome } from "@/pages/Home";
 import { Button, Spinner } from "@/components/ui";
+import "@fontsource-variable/dm-sans";
+import "@fontsource/instrument-serif/latin-400.css";
+import "@fontsource/instrument-serif/latin-400-italic.css";
 import "./index.css";
 
 // Every page is code-split so the initial load only ships the shell + the
@@ -71,7 +74,7 @@ const queryClient = new QueryClient({
 
 const FullScreenSpinner = () => (
   <div className="flex min-h-screen flex-col items-center justify-center gap-4 text-muted-foreground" role="status">
-    <span className="text-lg font-semibold text-foreground">stream-reduce</span>
+    <span className="text-lg font-semibold text-foreground">Stream Reducer</span>
     <span className="flex items-center gap-2"><Spinner /> 正在连接 · Connecting…</span>
   </div>
 );
@@ -101,20 +104,16 @@ function RootLayout() {
   return <Layout />;
 }
 
-// Redirect to /login for pages that need a personal session.
-function RequireAuth({ children }: { children: React.ReactNode }) {
+// A cached guest can return through a magic link with a valid session.
+// Wait for the server before redirecting away from a personal page.
+function RequireAuth({ children, admin = false }: { children: React.ReactNode; admin?: boolean }) {
   const me = useMe();
-  if (me.isLoading) return <FullScreenSpinner />;
+  if (me.dataUpdatedAt === 0) {
+    if (me.isError || me.fetchStatus === "paused") return <ConnectionProblem onRetry={() => { void me.refetch(); }} />;
+    return <FullScreenSpinner />;
+  }
   if (!me.data?.user) return <Navigate to="/login" replace />;
-  return <>{children}</>;
-}
-
-// Admin-only pages: signed-in non-admins are bounced home.
-function RequireAdmin({ children }: { children: React.ReactNode }) {
-  const me = useMe();
-  if (me.isLoading) return <FullScreenSpinner />;
-  if (!me.data?.user) return <Navigate to="/login" replace />;
-  if (!me.data.user.is_admin) return <Navigate to="/" replace />;
+  if (admin && !me.data.user.is_admin) return <Navigate to="/" replace />;
   return <>{children}</>;
 }
 
@@ -161,9 +160,9 @@ const router = createBrowserRouter([
       { path: "queue", element: <RequireAuth><Queue /></RequireAuth> },
       { path: "stats", element: <RequireAuth><Stats /></RequireAuth> },
       // Admin-only.
-      { path: "settings", element: <RequireAdmin><Settings /></RequireAdmin> },
+      { path: "settings", element: <RequireAuth admin><Settings /></RequireAuth> },
       { path: "preferences", element: <RequireAuth><Preferences /></RequireAuth> },
-      { path: "admin", element: <RequireAdmin><Admin /></RequireAdmin> },
+      { path: "admin", element: <RequireAuth admin><Admin /></RequireAuth> },
     ],
   },
 ]);

@@ -1,5 +1,5 @@
 import { usePublicMetadata } from "@/lib/seo";
-import { useState, useEffect, Suspense } from "react";
+import { useState, useEffect, useRef, Suspense } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -19,6 +19,7 @@ import {
   Moon,
   Sun,
   Menu,
+  X,
   LogOut,
   Shield,
   Radar,
@@ -32,7 +33,7 @@ import { MIRROR } from "@/lib/mirror";
 import { Button, Card, Select, Spinner } from "@/components/ui";
 import { SkeletonGrid } from "@/components/shell";
 import { cn } from "@/lib/utils";
-import { LogIn } from "lucide-react";
+import { Wordmark } from "@/components/Wordmark";
 import { FeedbackDialog } from "@/components/FeedbackDialog";
 import { ReaderScrollRestoration } from "@/components/Reader";
 import { GuestLoginGuide } from "@/components/GuestLoginGuide";
@@ -77,7 +78,8 @@ const NAV: {
 // library rather than a timeline; browsing, search, and the graph are reachable.
 const MIRROR_NAV = new Set(["/", "/search", "/graph"]);
 // Anonymous visitors can browse the global catalog and channel directory.
-const PUBLIC_NAV = new Set(["/subscriptions", "/browse", "/articles", "/collections"]);
+const PUBLIC_NAV = NAV.filter(({ to }) => ["/browse", "/articles", "/collections", "/subscriptions"].includes(to))
+  .sort((a, b) => Number(a.to === "/subscriptions") - Number(b.to === "/subscriptions"));
 const MIRROR_LABELS: Record<string, string> = { "/": "Library" };
 
 function AddDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -161,7 +163,7 @@ function AddDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
 export function Layout() {
   const [addOpen, setAddOpen] = useState(false);
   const [feedbackOpen, setFeedbackOpen] = useState(false);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const drawer = useRef<HTMLDialogElement>(null);
   const location = useLocation();
   usePublicMetadata(location.pathname, location.search, !MIRROR);
 
@@ -182,11 +184,12 @@ export function Layout() {
   });
   const active = queue.data?.active ?? 0;
 
+  const guest = !MIRROR && !authed;
   const navItems = MIRROR
     ? NAV.filter((item) => MIRROR_NAV.has(item.to))
     : authed
       ? NAV.filter((item) => !item.admin || isAdmin)
-      : NAV.filter((item) => PUBLIC_NAV.has(item.to));
+      : PUBLIC_NAV;
 
   const logout = async () => {
     await api.logout();
@@ -201,23 +204,34 @@ export function Layout() {
     try { localStorage.setItem("sr-theme", nextDark ? "dark" : "light"); } catch { /* Theme still works without storage. */ }
   };
 
-  // Close sidebar on route change on mobile
   useEffect(() => {
-    setSidebarOpen(false);
-  }, [location.pathname]);
+    drawer.current?.close();
+  }, [location]);
 
-  const SidebarContent = () => (
+  const themeLabel = dark ? "Switch to light mode" : "Switch to dark mode";
+  const themeButton = (
+    <button type="button" aria-label={themeLabel} title={themeLabel} className="round-action" onClick={toggleTheme}>
+      {dark ? <Sun size={19} /> : <Moon size={18} />}
+    </button>
+  );
+  const signIn = <NavLink className="ink-button" to="/login" state={{ returnTo: location.pathname + location.search + location.hash }}>Sign in</NavLink>;
+  const publicLinks = navItems.map(({ to, label }) => (
+    <NavLink key={to} to={to} className="public-link" onClick={() => drawer.current?.close()}>{label}</NavLink>
+  ));
+  const openMenu = (
+    <button type="button" aria-label="Open navigation" aria-haspopup="dialog" className="round-action md:hidden" onClick={() => drawer.current?.showModal()}>
+      <Menu size={21} />
+    </button>
+  );
+
+  const sidebar = (
     <>
-      <div className="mb-6 flex items-center gap-2 px-2">
-        <img src="/logo-192.png" alt="" className="h-8 w-8 rounded-md" />
-        <span className="text-lg font-semibold tracking-tight">stream-reduce</span>
-      </div>
       {!MIRROR && authed && (
-        <Button className="mb-4 w-full" onClick={() => { setAddOpen(true); setSidebarOpen(false); }}>
+        <Button className="mb-4 w-full" onClick={() => { setAddOpen(true); drawer.current?.close(); }}>
           <Plus className="h-4 w-4" /> Add content
         </Button>
       )}
-      <nav className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+      <nav aria-label="Main navigation" className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
         {SECTIONS.map((section) => {
           const entries = navItems.filter((item) => item.section === section);
           if (entries.length === 0) return null;
@@ -264,75 +278,76 @@ export function Layout() {
           </p>
         )}
         {authed && (
-          <Button variant="ghost" size="sm" className="w-full justify-start" onClick={() => { setFeedbackOpen(true); setSidebarOpen(false); }}>
+          <Button variant="ghost" size="sm" className="w-full justify-start" onClick={() => { setFeedbackOpen(true); drawer.current?.close(); }}>
             <MessageSquarePlus className="h-4 w-4" /> {zh ? "反馈" : "Feedback"}
           </Button>
         )}
         <Button variant="ghost" size="sm" className="w-full justify-start" onClick={toggleTheme}>
-          {dark ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-          {dark ? "Dark" : "Light"} mode
+          {dark ? <Sun size={16} /> : <Moon size={16} />}{dark ? "Light mode" : "Dark mode"}
         </Button>
-        {authed ? (
+        {authed && (
           <Button variant="ghost" size="sm" className="w-full justify-start" onClick={logout}>
             <LogOut className="h-4 w-4" /> Sign out
           </Button>
-        ) : (
-          <NavLink to="/login" className="block">
-            <Button variant="ghost" size="sm" className="w-full justify-start">
-              <LogIn className="h-4 w-4" /> Sign in
-            </Button>
-          </NavLink>
         )}
       </div>
     </>
   );
 
   return (
-    <div className="flex min-h-screen flex-col md:flex-row">
-      {/* Mobile Top Bar */}
-      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-border bg-card/80 px-4 backdrop-blur md:hidden">
-        <div className="flex items-center gap-2">
-          <img src="/logo-192.png" alt="" className="h-7 w-7 rounded-md" />
-          <span className="font-semibold tracking-tight">stream-reduce</span>
-        </div>
-        <button
-          onClick={() => setSidebarOpen(true)}
-          aria-label="Open navigation"
-          className="rounded-md p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
-        >
-          <Menu className="h-5 w-5" />
-        </button>
-      </header>
-
-      {/* Mobile Sidebar Backdrop */}
-      {sidebarOpen && (
-        <div
-          className="fixed inset-0 z-40 bg-black/50 animate-fade-in md:hidden"
-          onClick={() => setSidebarOpen(false)}
-        />
+    <div className={cn("flex min-h-screen flex-col", guest ? "public-shell" : "md:flex-row")}>
+      <a href="#main" className="sr-only z-50 bg-card focus:not-sr-only focus:absolute focus:p-4">Skip to content</a>
+      {guest ? (
+        <header className="public-header">
+          <div className="page-width flex items-center justify-between">
+            <Wordmark />
+            <nav className="hidden items-center gap-7 md:flex" aria-label="Main navigation">{publicLinks}</nav>
+            <div className="flex items-center gap-1 sm:gap-3">
+              <div className="hidden sm:block">{themeButton}</div>
+              {signIn}
+              {openMenu}
+            </div>
+          </div>
+        </header>
+      ) : (
+        <>
+          <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-background px-4 md:hidden">
+            <Wordmark />
+            <div className="flex items-center">
+              {!MIRROR && <button className="round-action" aria-label="Add content" onClick={() => setAddOpen(true)}><Plus size={20} /></button>}
+              {openMenu}
+            </div>
+          </header>
+          <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col self-start border-r bg-card/50 p-4 md:flex">
+            <div className="mb-6 mt-1"><Wordmark /></div>
+            {sidebar}
+          </aside>
+        </>
       )}
-
-      {/* Sidebar (Mobile Drawer & Desktop Static) */}
-      <aside
-        className={cn(
-          "fixed inset-y-0 left-0 z-50 flex w-64 flex-col border-r border-border bg-card p-4 transition-transform duration-300 ease-in-out md:sticky md:top-0 md:h-screen md:self-start md:w-60 md:translate-x-0 md:bg-card/40",
-          sidebarOpen ? "translate-x-0" : "-translate-x-full"
-        )}
-      >
-        <SidebarContent />
-      </aside>
-
+      <dialog ref={drawer} aria-label="Navigation" className="navigation-drawer" onClick={event => {
+        if (event.target === event.currentTarget) drawer.current?.close();
+      }}>
+        <div className="flex h-full flex-col p-4">
+          <div className="mb-5 flex items-center justify-between">
+            <Wordmark />
+            <button className="round-action" onClick={() => drawer.current?.close()} aria-label="Close navigation"><X size={20} /></button>
+          </div>
+          {guest ? <>
+            <nav className="grid gap-1" aria-label="Main navigation">{publicLinks}</nav>
+            <div className="mt-auto flex items-center justify-between border-t pt-4">{signIn}{themeButton}</div>
+          </> : sidebar}
+        </div>
+      </dialog>
       <ReaderScrollRestoration />
-      {/* Main Content */}
-      <main className="min-w-0 flex-1 overflow-auto">
-        <div className="mx-auto w-full max-w-7xl p-4 md:p-6">
-          <GuestLoginGuide />
+      <main id="main" tabIndex={-1} className="min-w-0 flex-1 outline-none">
+        <div className={guest ? cn("page-width", location.pathname !== "/" && "py-6 md:py-9") : "mx-auto w-full max-w-7xl p-4 md:p-6"}>
           <Suspense fallback={<SkeletonGrid count={6} />}>
             <Outlet />
           </Suspense>
+          {guest && /^\/(?:items|bulletin|rss\/articles)\/\d+/.test(location.pathname) && <GuestLoginGuide />}
         </div>
       </main>
-      
+
       {!MIRROR && <AddDialog open={addOpen} onClose={() => setAddOpen(false)} />}
       {authed && me.data?.user && (
         <FeedbackDialog open={feedbackOpen} email={me.data.user.email} zh={zh} onClose={() => setFeedbackOpen(false)} />

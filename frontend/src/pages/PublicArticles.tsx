@@ -45,7 +45,7 @@ export function PublicArticles() {
   return (
     <div className="mx-auto max-w-5xl">
       <PageHeader title="Articles" subtitle="Read summaries and originals from RSS and Substack. No account required." />
-      <nav aria-label="Browse content" className="mb-5 flex gap-2"><Link to="/browse" className="reader-control">Videos & podcasts</Link><Link to="/articles" aria-current="page" className="reader-control bg-accent font-medium">Articles</Link></nav>
+      <nav aria-label="Browse content" className="mb-5 flex gap-2"><Link to={search.trim() ? `/browse?${new URLSearchParams({ q: search.trim() })}` : "/browse"} className="reader-control">Videos & podcasts</Link><Link to="/articles" aria-current="page" className="reader-control bg-accent font-medium">Articles</Link></nav>
       <form
         role="search"
         className="my-6 flex gap-3"

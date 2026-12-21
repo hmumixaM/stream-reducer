@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useSearchParams, useNavigationType, type LinkProps } from "react-router-dom";
 import { ArrowLeft, ExternalLink, List } from "lucide-react";
 import { SourceCover } from "@/components/SourceCover";
@@ -86,13 +86,30 @@ export function ReaderHeader({ title, originalTitle, source, sourceUrl, sourceLi
   thumbnail?: string | null; meta: ReactNode; backTo: string; backState?: unknown;
   actions?: ReactNode; more?: ReactNode; zh: boolean;
 }) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const closeOutside = (event: Event) => {
+      if (menu.current?.open && !menu.current.contains(event.target as Node)) menu.current.open = false;
+    };
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("focusin", closeOutside);
+    return () => {
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("focusin", closeOutside);
+    };
+  }, []);
   return <header className="content-reader-header">
     <div className="content-reader-topline">
-      <Link to={backTo} state={backState} className="reader-control"><ArrowLeft size={16} aria-hidden />{zh ? "返回列表" : "Back to list"}</Link>
-      <div className="flex flex-wrap items-center gap-2">
+      <Link to={backTo} state={backState} className="reader-control" title={zh ? "返回列表" : "Back to list"}><ArrowLeft size={17} aria-hidden /><span className="sr-only sm:not-sr-only">{zh ? "返回列表" : "Back to list"}</span></Link>
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-1 sm:gap-2">
         {actions}
-        <a href={sourceUrl} target="_blank" rel="noreferrer" className="reader-control"><ExternalLink size={15} aria-hidden />{zh ? "原始来源" : "Original source"}</a>
-        {more && <details className="reader-more"><summary className="reader-control">{zh ? "更多" : "More"}</summary><div className="reader-more-content">{more}</div></details>}
+        <a href={sourceUrl} target="_blank" rel="noreferrer" className="reader-control" title={zh ? "原始来源" : "Original source"}><ExternalLink size={16} aria-hidden /><span className="sr-only sm:not-sr-only">{zh ? "原始来源" : "Original source"}</span></a>
+        {more && <details ref={menu} className="reader-more" onKeyDown={event => {
+          if (event.key === "Escape") {
+            event.currentTarget.open = false;
+            event.currentTarget.querySelector("summary")?.focus();
+          }
+        }}><summary className="reader-control">{zh ? "更多" : "More"}</summary><div className="reader-more-content">{more}</div></details>}
       </div>
     </div>
     <div className="content-reader-byline">
@@ -108,6 +125,14 @@ export function ReaderHeader({ title, originalTitle, source, sourceUrl, sourceLi
 
 export function ReaderTabs({ view, onChange, zh, children }: { view: ReaderView; onChange: (view: ReaderView) => void; zh: boolean; children: ReactNode }) {
   const id = useId();
+  const panel = useRef<HTMLDivElement>(null);
+  const select = (value: ReaderView) => {
+    // A pinned tab can be used far into a transcript. Start the new view at its first paragraph.
+    if (panel.current && panel.current.getBoundingClientRect().top < 0) {
+      panel.current.scrollIntoView({ block: "start" });
+    }
+    onChange(value);
+  };
   const tabs: { value: ReaderView; label: string }[] = [
     { value: "overview", label: zh ? "概览" : "Overview" },
     { value: "summary", label: zh ? "精读" : "Read" },
@@ -115,15 +140,15 @@ export function ReaderTabs({ view, onChange, zh, children }: { view: ReaderView;
   ];
   return <>
     <div className="content-reader-tabs" role="tablist" aria-label={zh ? "阅读层次" : "Reading views"}>
-      {tabs.map((tab, index) => <button key={tab.value} type="button" role="tab" id={`${id}-${tab.value}`} aria-controls={`${id}-panel`} aria-selected={view === tab.value} tabIndex={view === tab.value ? 0 : -1} className={cn("content-reader-tab", view === tab.value && "is-active")} onClick={() => onChange(tab.value)} onKeyDown={event => {
+      {tabs.map((tab, index) => <button key={tab.value} type="button" role="tab" id={`${id}-${tab.value}`} aria-controls={`${id}-panel`} aria-selected={view === tab.value} tabIndex={view === tab.value ? 0 : -1} className={cn("content-reader-tab", view === tab.value && "is-active")} onClick={() => select(tab.value)} onKeyDown={event => {
         if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
         event.preventDefault();
         const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
-        onChange(tabs[next].value);
+        select(tabs[next].value);
         document.getElementById(`${id}-${tabs[next].value}`)?.focus();
       }}>{tab.label}</button>)}
     </div>
-    <div role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${view}`} tabIndex={0} className="content-reader-panel">{children}</div>
+    <div ref={panel} role="tabpanel" id={`${id}-panel`} aria-labelledby={`${id}-${view}`} tabIndex={0} className="content-reader-panel">{children}</div>
   </>;
 }
 

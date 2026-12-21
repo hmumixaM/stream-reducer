@@ -6,13 +6,13 @@ const browser = await chromium.launch({headless:true,channel:"chrome"});
 const page=await browser.newPage({viewport:{width:1440,height:1000}});
 const requests=[], errors=[];
 page.on('pageerror',e=>errors.push(e.message));
-const row=(p,q)=>({key:p+':'+q,provider:p,provider_id:p,kind:p==='folo'?'article':'media',platform:p==='known'?'youtube':p==='folo'?'article':p,title:q+' '+p+' source',image_url:null,description:'公开来源简介，可以直接关注。',url:'https://example.com/'+p,feed_url:'https://example.com/feed/'+p,aliases:['feed:'+p],channel_id:p==='known'?1:null,rss_source_id:null,following:false});
+const row=(p,q)=>({key:p+':'+q,provider:p,provider_id:p,kind:['folo','substack'].includes(p)?'article':'media',platform:p==='known'?'youtube':p==='folo'?'article':p,title:q+' '+p+' source',image_url:null,description:'公开来源简介，可以直接关注。',url:'https://example.com/'+p,feed_url:'https://example.com/feed/'+p,aliases:['feed:'+p],channel_id:p==='known'?1:null,rss_source_id:null,following:false});
 await page.route('**/api/**', async route=>{
  const u=new URL(route.request().url());
  if(u.pathname==='/api/auth/me') return route.fulfill({json:{user:{id:1,email:'test@example.com',preferred_language:'zh',is_admin:0}}});
  if(u.pathname==='/api/sources/search'){
   const p=u.searchParams.get('provider'),q=u.searchParams.get('q');requests.push({p,q,t:Date.now()});
-  await new Promise(r=>setTimeout(r,p==='known'?80:p==='bilibili'?600:p==='youtube'?1600:2100));
+  await new Promise(r=>setTimeout(r,p==='known'?80:p==='bilibili'?600:p==='youtube'?1600:p==='substack'?2600:2100));
   if(q==='failure'&&p==='folo') return route.fulfill({status:502,json:{error:'Unavailable'}});
   return route.fulfill({json:{results:[row(p,q)],next_offset:null}}).catch(()=>{});
  }
@@ -28,8 +28,9 @@ assert.equal(await page.getByText('Lex youtube source',{exact:true}).count(),0);
 await page.getByText('Lex bilibili source',{exact:true}).waitFor();
 assert.equal(await page.getByText('Lex youtube source',{exact:true}).count(),0);
 await page.getByText('Lex folo source',{exact:true}).waitFor();
+await page.getByText('Lex substack source',{exact:true}).waitFor();
 const titles=await page.locator('li .font-semibold').allTextContents();
-assert.deepEqual(titles,['Lex known source','Lex bilibili source','Lex youtube source','Lex apple_podcast source','Lex folo source']);
+assert.deepEqual(titles,['Lex known source','Lex bilibili source','Lex youtube source','Lex apple_podcast source','Lex folo source','Lex substack source']);
 await page.getByRole('button',{name:'关注',exact:true}).nth(1).click();
 await page.getByRole('button',{name:'已关注',exact:true}).waitFor();
 assert.deepEqual(await page.locator('li .font-semibold').allTextContents(),titles);

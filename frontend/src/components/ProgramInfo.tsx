@@ -38,9 +38,9 @@ export function ProgramInfo({ item, zh }: { item: BulletinItem; zh: boolean }) {
   const transcriptEnd = transcript?.segments?.reduce((end, segment) => Math.max(end, segment.end || 0), 0);
   const coverage = transcriptEnd && duration ? Math.min(100, Math.round(transcriptEnd / duration * 100)) : null;
   const transcriptSource = transcript?.source === "native" ? (zh ? "原生字幕" : "Native captions") : transcript?.source === "stt" ? (zh ? "语音转录" : "Speech transcription") : transcript?.source;
-  return <section aria-labelledby={heading} className="program-info mb-5 break-words rounded-lg border bg-card px-4 py-3 sm:px-5">
-    <h2 id={heading} className="mb-3 text-sm font-semibold">{zh ? "节目信息" : "Program information"}</h2>
-    <dl className="grid grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-4">
+  return <section aria-labelledby={heading} className="program-info mb-3 break-words border-y pt-3">
+    <h2 id={heading} className="sr-only">{zh ? "节目信息" : "Program information"}</h2>
+    <dl className="flex flex-wrap gap-x-5 gap-y-1.5">
       <Field label={zh ? "节目 / 发布者" : "Show / publisher"}>{source ? item.channel ? <Link className="underline underline-offset-4" to={`/channels/${item.channel.id}`}>{source}</Link> : source : (zh ? "未提供" : "Not provided")}</Field>
       <Field label={zh ? "平台" : "Platform"}><a href={item.source_url} target="_blank" rel="noreferrer" className="underline underline-offset-4">{PLATFORM_LABELS[item.platform as Platform] || item.platform}</a></Field>
       <Field label={zh ? "发布时间" : "Published"}>{published ? <time dateTime={published}>{dateLabel(published, zh)}</time> : (zh ? "未提供" : "Not provided")}</Field>
@@ -52,7 +52,7 @@ export function ProgramInfo({ item, zh }: { item: BulletinItem; zh: boolean }) {
       {item.author && item.channel?.title && item.author !== item.channel.title && <Field label={zh ? "作者" : "Author"}>{item.author}</Field>}
     </dl>
     {metadata.isError && <p role="status" className="mt-3 text-sm text-muted-foreground">{zh ? "部分节目信息暂时无法加载。" : "Some program details could not load."}<button className="reader-control" onClick={() => metadata.refetch()}>{zh ? "重试" : "Retry"}</button></p>}
-    <details className="group mt-3 border-t pt-1">
+    <details className="group mt-0.5">
       <summary className="reader-control justify-start px-0"><ChevronDown size={15} aria-hidden className="shrink-0 group-open:rotate-180" />{zh ? "节目说明与媒体详情" : "Show notes & media details"}</summary>
       <div className="space-y-4 pb-2 text-sm leading-relaxed">
         <dl><Field label={zh ? "原始标题" : "Original title"}><a href={item.source_url} target="_blank" rel="noreferrer" className="underline underline-offset-4">{item.source_title}</a></Field></dl>

@@ -16,86 +16,90 @@ import { Badge, Button, Card, Input, Select, Spinner, Switch } from "@/component
 import {
   EmptyState,
   ErrorState,
-  FilterChip,
   LoadingState,
   PageHeader,
   SectionHeader,
 } from "@/components/shell";
-import { formatDate } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 
 type View = "feed" | "setup";
 
 export function Research() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const requestedView = searchParams.get("view");
-  const [view, setViewState] = useState<View>(requestedView === "setup" ? "setup" : "feed");
-  useEffect(() => {
-    setViewState(requestedView === "setup" ? "setup" : "feed");
-  }, [requestedView]);
+  const view = searchParams.get("view") === "setup" ? "setup" : "feed";
+  const topic = searchParams.get("topic")?.trim() || "";
   const setView = (next: View) => {
-    setViewState(next);
     const params = new URLSearchParams(searchParams);
     if (next === "setup") params.set("view", "setup");
     else params.delete("view");
     setSearchParams(params, { replace: true });
   };
   const queryClient = useQueryClient();
-  const briefs = useQuery({ queryKey: ["research", "feed"], queryFn: () => api.listResearchBriefs(60) });
+  const briefs = useQuery({ queryKey: ["research", "feed"], queryFn: () => api.listResearchBriefs(60), enabled: view === "feed" });
   const coverage = useQuery({ queryKey: ["research", "coverage"], queryFn: api.listResearchCoverage });
   const agents = useQuery({ queryKey: ["research", "agents"], queryFn: api.listResearchAgents });
-  const asks = useQuery({ queryKey: ["research", "asks"], queryFn: api.listResearchAsks });
+  const asks = useQuery({ queryKey: ["research", "asks"], queryFn: api.listResearchAsks, enabled: view === "feed" });
+  const hasAssignments = !!coverage.data?.length || !!agents.data?.some((agent) => agent.enabled);
   const run = useMutation({
     mutationFn: api.runResearch,
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["research"] }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["research", "feed"] }),
   });
 
   const refresh = () => {
-    queryClient.invalidateQueries({ queryKey: ["research"] });
+    if (!run.isPending) run.reset();
+    return queryClient.invalidateQueries({ queryKey: ["research"] });
   };
 
   return (
-    <div>
+    <div className="mx-auto max-w-5xl [overflow-wrap:anywhere]">
       <PageHeader
-        title="Research"
-        subtitle="A focused layer over your channels: track names and themes, then review sourced briefs as they appear."
+        title="Research agents"
+        subtitle="Agents check up to 200 videos and podcasts from the past 14 days across the public catalog."
         actions={
           <div className="flex flex-wrap gap-2">
-            <Link to="/bulletin">
-              <Button variant="outline"><Newspaper className="h-4 w-4" /> Bulletin</Button>
+            <Link to="/bulletin" className="reader-control">
+              <Newspaper className="h-4 w-4" /> Bulletin
             </Link>
-            <Button onClick={() => run.mutate()} disabled={run.isPending} title="Build briefs from recent summaries">
-              {run.isPending ? <Spinner /> : <Play className="h-4 w-4" />}
-              Run research
-            </Button>
+            {hasAssignments && (
+              <Button className="h-11" onClick={() => run.mutate()} disabled={run.isPending}>
+                {run.isPending ? <Spinner /> : <Play className="h-4 w-4" />}
+                {run.isPending ? "Checking for matches…" : "Run research"}
+              </Button>
+            )}
           </div>
         }
       />
 
-      <div className="mb-6 flex flex-wrap gap-2" role="tablist" aria-label="Research views">
-        <FilterChip label="Brief feed" active={view === "feed"} onClick={() => setView("feed")} />
-        <FilterChip label="Coverage & agents" active={view === "setup"} onClick={() => setView("setup")} />
+      <div className="mb-5 flex flex-wrap gap-1 border-b pb-3" role="group" aria-label="Research views">
+        <button type="button" className={cn("desk-tab", view === "feed" && "is-active")} aria-pressed={view === "feed"} onClick={() => setView("feed")}>Brief feed</button>
+        <button type="button" className={cn("desk-tab", view === "setup" && "is-active")} aria-pressed={view === "setup"} onClick={() => setView("setup")}>Manage tracking</button>
       </div>
 
+      {(coverage.isError || agents.isError) && (
+        <ErrorState compact message="Could not load tracking settings." onRetry={() => { coverage.refetch(); agents.refetch(); }} />
+      )}
       {run.isError && <ErrorState compact message={`Research run failed: ${run.error.message}`} onRetry={() => run.mutate()} />}
       {run.isSuccess && (
         <p className="mb-4 text-sm text-muted-foreground" role="status">
           {run.data.created ? `Added ${run.data.created} new brief${run.data.created === 1 ? "" : "s"}.` : "No new matches yet."}
+          {run.data.created > 0 && view === "setup" && <button className="reader-control text-primary" onClick={() => setView("feed")}>View briefs</button>}
         </p>
       )}
 
-      {view === "feed" ? (
-        <div className="space-y-6">
-          <AskResearch asks={asks.data ?? []} isLoading={asks.isLoading} onChanged={() => asks.refetch()} />
-          <BriefFeed briefs={briefs.data ?? []} isLoading={briefs.isLoading} isError={briefs.isError} onRetry={() => briefs.refetch()} onSetup={() => setView("setup")} />
-        </div>
-      ) : (
-        <ResearchSetup
-          coverage={coverage.data ?? []}
-          agents={agents.data ?? []}
-          isLoading={coverage.isLoading || agents.isLoading}
-          onChanged={refresh}
-        />
-      )}
+      {/* Keep drafts and in-flight responses when switching views. */}
+      <div hidden={view !== "feed"} className="space-y-6">
+        <AskResearch asks={asks.data ?? []} isLoading={asks.isLoading} onChanged={() => asks.refetch()} />
+        {asks.isError && <ErrorState compact message="Could not load your last question." onRetry={() => asks.refetch()} />}
+        {view === "feed" && (
+          <BriefFeed briefs={briefs.data ?? []} hasAssignments={hasAssignments} isLoading={briefs.isLoading} isError={briefs.isError} onRetry={() => briefs.refetch()} onSetup={() => setView("setup")} />
+        )}
+      </div>
+      <div hidden={view !== "setup"}>
+        {(coverage.isLoading || agents.isLoading) && <LoadingState label="Loading research setup…" />}
+        {coverage.data && agents.data && (
+          <ResearchSetup topic={topic} coverage={coverage.data} agents={agents.data} onChanged={refresh} />
+        )}
+      </div>
     </div>
   );
 }
@@ -105,38 +109,61 @@ function AskResearch({ asks, isLoading, onChanged }: { asks: ResearchAsk[]; isLo
   const ask = useMutation({ mutationFn: () => api.askResearch(question), onSuccess: () => { setQuestion(""); onChanged(); } });
   return (
     <Card className="p-4 sm:p-5">
-      <SectionHeader title="Ask your library" subtitle="Get a cited answer from the summaries you saved or followed. Answers stay grounded in the sources shown below." />
-      <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(event) => { event.preventDefault(); if (question.trim()) ask.mutate(); }}>
-        <Input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="e.g. What are people saying about datacenter power?" aria-label="Research question" />
-        <Button type="submit" disabled={ask.isPending || !question.trim()}>{ask.isPending ? <Spinner /> : <Sparkles className="h-4 w-4" />} Ask</Button>
+      <SectionHeader title="Ask your library" subtitle="Get a cited answer from up to 200 recent summaries you saved or followed." />
+      <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(event) => { event.preventDefault(); if (!ask.isPending && question.trim().length >= 3) ask.mutate(); }}>
+        <Input className="h-11 text-base" value={question} minLength={3} maxLength={120} disabled={ask.isPending} onChange={(event) => setQuestion(event.target.value)} placeholder="How much power do data centers need?" aria-label="Research question" />
+        <Button className="h-11 shrink-0 whitespace-nowrap" type="submit" disabled={ask.isPending || question.trim().length < 3}>{ask.isPending ? <Spinner /> : <Sparkles className="h-4 w-4" />} {ask.isPending ? "Searching…" : "Ask"}</Button>
       </form>
       {ask.isError && <p className="mt-2 text-sm text-danger" role="alert">{ask.error.message}</p>}
-      {ask.data && <AskAnswer ask={ask.data} />}
-      {!ask.data && !isLoading && asks[0] && <AskAnswer ask={asks[0]} muted />}
+      {ask.data ? <AskAnswer ask={ask.data} /> : !isLoading && !ask.isPending && asks[0] && (
+        <details className="mt-3 border-t pt-2">
+          <summary className="cursor-pointer py-3 text-sm text-muted-foreground">Last question · {asks[0].question}</summary>
+          <AskAnswer ask={asks[0]} previous />
+        </details>
+      )}
     </Card>
   );
 }
 
-function AskAnswer({ ask, muted = false }: { ask: ResearchAsk; muted?: boolean }) {
+function AskAnswer({ ask, previous = false }: { ask: ResearchAsk; previous?: boolean }) {
   return (
-    <div className={muted ? "mt-4 border-t border-border pt-4 opacity-90" : "mt-4 border-t border-border pt-4"}>
-      <p className="text-xs font-medium text-muted-foreground">{muted ? "Last ask" : "Answer"}</p>
-      <p className="mt-2 whitespace-pre-wrap text-sm leading-6">{ask.answer}</p>
-      {ask.sources.length > 0 && <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        {ask.sources.slice(0, 4).map((source) => <a key={source.item_id} href={source.source_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline"><ExternalLink className="h-3 w-3" />{source.title}</a>)}
-      </div>}
+    <div className="mt-3 text-sm" aria-live="polite">
+      {!previous && <h3 className="border-t pt-4 font-medium">{ask.question}</h3>}
+      <p className="mt-2 max-w-prose whitespace-pre-wrap leading-7">
+        {ask.answer.split(/(\[\d+\])/).map((part, index) => {
+          const source = index % 2 ? ask.sources[Number(part.slice(1, -1)) - 1] : undefined;
+          return source ? (
+            <a key={index} href={source.source_url} title={source.title} target="_blank" rel="noreferrer" className="font-medium text-primary underline underline-offset-2">{part}</a>
+          ) : part;
+        })}
+      </p>
+      {ask.sources.length > 0 && (
+        <ol className="mt-4 border-t pt-2" aria-label="Answer sources">
+          {ask.sources.map((source, index) => (
+            <li key={source.item_id}>
+              <a href={source.source_url} target="_blank" rel="noreferrer" className="flex min-h-11 items-center gap-2 py-2 text-primary hover:underline">
+                <span className="tabular-nums">[{index + 1}]</span>
+                {source.title}
+                <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+              </a>
+            </li>
+          ))}
+        </ol>
+      )}
     </div>
   );
 }
 
 function BriefFeed({
   briefs,
+  hasAssignments,
   isLoading,
   isError,
   onRetry,
   onSetup,
 }: {
   briefs: ResearchBrief[];
+  hasAssignments: boolean;
   isLoading: boolean;
   isError: boolean;
   onRetry: () => void;
@@ -148,15 +175,15 @@ function BriefFeed({
     return (
       <EmptyState
         icon={<Radar className="h-5 w-5" />}
-        title="Your research feed is empty"
-        description="Add a few names or themes, follow some channels, and run research to file the first sourced brief."
-        action={<Button variant="outline" onClick={onSetup}><Plus className="h-4 w-4" /> Set up coverage</Button>}
+        title={hasAssignments ? "No matching briefs yet" : "What would you like to track?"}
+        description={hasAssignments ? "Run research to check now, or adjust your keywords to find more matches." : "Add a topic, company or person. New matches will appear here with links to the original sources."}
+        action={<Button className="min-h-11" variant="outline" onClick={onSetup}><Plus className="h-4 w-4" /> {hasAssignments ? "Manage tracking" : "Set up tracking"}</Button>}
       />
     );
   }
   return (
     <div>
-      <SectionHeader title="Bulletin timeline" subtitle="Short, source-grounded signals. Open any node for the full summary." />
+      <SectionHeader title="Latest briefs" />
       <div className="relative space-y-5 before:absolute before:bottom-4 before:left-[0.45rem] before:top-4 before:w-px before:bg-border">
         {briefs.map((brief) => <BriefCard key={brief.id} brief={brief} />)}
       </div>
@@ -165,7 +192,8 @@ function BriefFeed({
 }
 
 function BriefCard({ brief }: { brief: ResearchBrief }) {
-  const label = brief.coverage_label || brief.agent_name || "Research brief";
+  const label = brief.coverage_label || brief.agent_name || brief.matched_text || "Research brief";
+  const points = brief.bulletin.length ? brief.bulletin : brief.key_points;
   return (
     <div className="relative pl-6">
       <span className="absolute left-0 top-5 z-10 h-[0.6rem] w-[0.6rem] rounded-full border-2 border-background bg-primary shadow-sm" aria-hidden="true" />
@@ -177,100 +205,161 @@ function BriefCard({ brief }: { brief: ResearchBrief }) {
             {brief.item_published_at && <span>{formatDate(brief.item_published_at)}</span>}
             <span className="ml-auto">Filed {formatDate(brief.created_at)}</span>
           </div>
-          <h2 className="font-serif text-xl font-semibold leading-snug tracking-tight">{brief.title}</h2>
-          <p className="mt-2 border-l-2 border-primary/50 pl-3 font-serif text-base italic leading-6 text-foreground/80">{brief.summary}</p>
-          {(brief.bulletin.length > 0 ? brief.bulletin : brief.key_points).length > 0 && (
-            <ul className="mt-3 space-y-1 text-sm text-muted-foreground">
-              {(brief.bulletin.length > 0 ? brief.bulletin : brief.key_points).slice(0, 5).map((point) => <li key={point} className="flex gap-2"><span className="mt-2 h-1 w-1 shrink-0 rounded-full bg-primary/60" aria-hidden="true" /><span>{point}</span></li>)}
+          <h3 className="font-serif text-xl font-semibold leading-snug tracking-tight sm:text-2xl">{brief.title}</h3>
+          <p className="mt-2 max-w-prose text-base leading-7">{brief.summary}</p>
+          {points.length > 0 && (
+            <ul className="mt-3 max-w-prose list-disc space-y-1 pl-4 text-sm leading-6 text-muted-foreground marker:text-primary">
+              {points.slice(0, 5).map((point, index) => <li key={index}>{point}</li>)}
             </ul>
           )}
         </Link>
-        {brief.source_url && <div className="mt-4 flex items-center justify-between text-xs text-primary"><Link to={`/research/briefs/${brief.id}`} className="inline-flex items-center gap-1 hover:underline">Open summary <ChevronRight className="h-3 w-3" /></Link><a href={brief.source_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">Original source <ExternalLink className="h-3 w-3" /></a></div>}
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-x-4 border-t text-sm">
+          <Link to={`/research/briefs/${brief.id}`} className="inline-flex min-h-11 items-center gap-1 font-medium text-primary hover:underline">
+            Read brief <ChevronRight className="h-4 w-4" />
+          </Link>
+          {brief.source_url && (
+            <a href={brief.source_url} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center gap-1 text-muted-foreground hover:underline">
+              Original source <ExternalLink className="h-3.5 w-3.5" />
+            </a>
+          )}
+        </div>
       </Card>
     </div>
   );
 }
 
 function ResearchSetup({
+  topic,
   coverage,
   agents,
-  isLoading,
   onChanged,
 }: {
+  topic: string;
   coverage: Awaited<ReturnType<typeof api.listResearchCoverage>>;
   agents: ResearchAgent[];
-  isLoading: boolean;
-  onChanged: () => void;
+  onChanged: () => Promise<void>;
 }) {
+  const [, setSearchParams] = useSearchParams();
   const [label, setLabel] = useState("");
-  const [kind, setKind] = useState<"name" | "ticker">("ticker");
-  const [agentName, setAgentName] = useState("");
+  const [kind, setKind] = useState<"name" | "ticker">("name");
+  const [agentName, setAgentName] = useState(topic);
   const [agentPrompt, setAgentPrompt] = useState("");
   const [agentKind, setAgentKind] = useState<"theme" | "custom">("theme");
-  const addCoverage = useMutation({ mutationFn: () => api.addResearchCoverage(label, kind), onSuccess: () => { setLabel(""); onChanged(); } });
+  useEffect(() => { setAgentName(topic); }, [topic]);
+
+  const addCoverage = useMutation({
+    mutationFn: () => api.addResearchCoverage(label.trim(), kind),
+    onSuccess: () => { setLabel(""); return onChanged(); },
+  });
   const removeCoverage = useMutation({ mutationFn: api.deleteResearchCoverage, onSuccess: onChanged });
-  const addAgent = useMutation({ mutationFn: () => api.addResearchAgent({ name: agentName, prompt: agentPrompt || agentName, kind: agentKind }), onSuccess: () => { setAgentName(""); setAgentPrompt(""); onChanged(); } });
-  const updateAgent = useMutation({ mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => api.updateResearchAgent(id, { enabled }), onSuccess: onChanged });
+  const addAgent = useMutation({
+    mutationFn: ({ agent }: { agent: Parameters<typeof api.addResearchAgent>[0]; topic: string }) => api.addResearchAgent(agent),
+    onSuccess: () => { setAgentName(""); setAgentPrompt(""); return onChanged(); },
+  });
+  // Consume the submitted prefill without changing the current view if the
+  // user has already returned to the feed while the request was running.
+  useEffect(() => {
+    if (!topic || !addAgent.isSuccess || addAgent.variables.topic !== topic) return;
+    setSearchParams(previous => {
+      const next = new URLSearchParams(previous);
+      next.delete("topic");
+      return next;
+    }, { replace: true });
+  }, [topic, addAgent.isSuccess, addAgent.variables, setSearchParams]);
+  const updateAgent = useMutation({
+    mutationFn: ({ id, enabled }: { id: number; enabled: boolean }) => api.updateResearchAgent(id, { enabled }),
+    onSuccess: onChanged,
+  });
   const removeAgent = useMutation({ mutationFn: api.deleteResearchAgent, onSuccess: onChanged });
+  const agentBusy = addAgent.isPending || updateAgent.isPending || removeAgent.isPending;
+  const nameValid = agentName.trim().length >= 2 && agentName.length <= 120;
 
-  if (isLoading) return <LoadingState label="Loading research setup…" />;
   return (
-    <div className="grid gap-5 xl:grid-cols-2">
-      <Card className="p-5">
-        <SectionHeader title="Coverage universe" subtitle="Names and tickers your appearance agent should watch across every followed source." />
-        <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(event) => { event.preventDefault(); if (label.trim()) addCoverage.mutate(); }}>
-          <Input value={label} onChange={(event) => setLabel(event.target.value)} placeholder="e.g. NVIDIA or NVDA" aria-label="Name or ticker" />
-          <Select value={kind} onChange={(event) => setKind(event.target.value as "name" | "ticker")} className="sm:w-28" aria-label="Coverage type">
-            <option value="ticker">Ticker</option><option value="name">Name</option>
-          </Select>
-          <Button type="submit" disabled={addCoverage.isPending || !label.trim()}><Plus className="h-4 w-4" /> Add</Button>
-        </form>
-        <div className="mt-4 flex flex-wrap gap-2">
-          {coverage.map((entry) => (
-            <span key={entry.id} className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-sm">
-              <Link to={`/dossiers/${encodeURIComponent(entry.label)}`} className="hover:text-primary hover:underline">{entry.label}</Link>
-              <button type="button" className="rounded-full p-0.5 text-muted-foreground hover:bg-accent hover:text-danger" onClick={() => removeCoverage.mutate(entry.id)} aria-label={`Remove ${entry.label}`} title={`Remove ${entry.label}`}>
-                <Trash2 className="h-3.5 w-3.5" />
-              </button>
-            </span>
-          ))}
-          {!coverage.length && <p className="text-sm text-muted-foreground">No names yet. Add the companies, people, or products you cover.</p>}
-        </div>
-      </Card>
-
-      <Card className="p-5">
-        <SectionHeader title="Thematic agents" subtitle="A plain-language assignment that turns matching summaries into a personal feed." />
-        <form className="space-y-2" onSubmit={(event) => { event.preventDefault(); if (agentName.trim()) addAgent.mutate(); }}>
+    <div className="grid items-start gap-5 xl:grid-cols-2">
+      <Card className="min-w-0 p-4 sm:p-5">
+        <SectionHeader title="Track a topic" subtitle="Use a short name and optional keywords to match new summaries." />
+        <form className="space-y-3" onSubmit={(event) => {
+          event.preventDefault();
+          if (!nameValid || agentBusy) return;
+          addAgent.mutate({
+            topic,
+            agent: { name: agentName.trim(), prompt: agentPrompt.trim() || agentName.trim(), kind: agentKind },
+          });
+        }}>
           <div className="flex flex-col gap-2 sm:flex-row">
-            <Input value={agentName} onChange={(event) => setAgentName(event.target.value)} placeholder="e.g. Datacenter power" aria-label="Agent name" />
-            <Select value={agentKind} onChange={(event) => setAgentKind(event.target.value as "theme" | "custom")} className="sm:w-28" aria-label="Agent type">
+            <Input className="h-11 min-w-0 text-base" minLength={2} maxLength={120} value={agentName} disabled={addAgent.isPending} onChange={(event) => { setAgentName(event.target.value); addAgent.reset(); }} placeholder="e.g. Data center power" aria-label="Agent name" />
+            <Select value={agentKind} disabled={addAgent.isPending} onChange={(event) => setAgentKind(event.target.value as "theme" | "custom")} className="h-11 sm:w-28 sm:shrink-0" aria-label="Agent type">
               <option value="theme">Theme</option><option value="custom">Custom</option>
             </Select>
           </div>
-          <Input value={agentPrompt} onChange={(event) => setAgentPrompt(event.target.value)} placeholder="What should this agent look for?" aria-label="Agent prompt" />
-          <Button type="submit" disabled={addAgent.isPending || !agentName.trim()}><Sparkles className="h-4 w-4" /> Create agent</Button>
+          {agentName && !nameValid && <p className="text-sm text-danger">Use 2 to 120 characters for your topic.</p>}
+          <Input className="h-11 text-base" maxLength={120} value={agentPrompt} disabled={addAgent.isPending} onChange={(event) => setAgentPrompt(event.target.value)} placeholder="More keywords (optional)" aria-label="Agent prompt" />
+          <Button className="h-11 shrink-0 whitespace-nowrap" type="submit" disabled={agentBusy || !nameValid}>
+            {addAgent.isPending ? <Spinner /> : <Plus className="h-4 w-4" />} Create agent
+          </Button>
+          {addAgent.isSuccess && <p role="status" className="text-sm text-success">Now tracking “{addAgent.data.name}”. Run research to check for matches now.</p>}
+          {addAgent.isError && <p role="alert" className="text-sm text-danger">{addAgent.error.message}</p>}
         </form>
-        <div className="mt-5 divide-y divide-border border-t border-border">
-          {agents.map((agent) => (
-            <AgentRow key={agent.id} agent={agent} onToggle={(enabled) => updateAgent.mutate({ id: agent.id, enabled })} onDelete={() => removeAgent.mutate(agent.id)} />
-          ))}
-          {!agents.length && <p className="pt-4 text-sm text-muted-foreground">No thematic agents yet. Create one to track a question across your sources.</p>}
-        </div>
+        {agents.length > 0 && (
+          <div className="mt-5 divide-y border-t">
+            {agents.map((agent) => (
+              <div key={agent.id} role="group" aria-label={agent.name} className="flex items-center gap-2 py-2">
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium">{agent.name}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    {agent.kind === "theme" ? "Theme" : "Custom"}{agent.prompt !== agent.name && ` · ${agent.prompt}`}
+                  </p>
+                </div>
+                <Switch checked={agent.enabled} disabled={agentBusy} onCheckedChange={(enabled) => {
+                  addAgent.reset();
+                  removeAgent.reset();
+                  updateAgent.mutate({ id: agent.id, enabled });
+                }} label={agent.enabled ? "On" : "Off"} className="min-h-11 shrink-0 text-xs" />
+                <Button size="icon" variant="ghost" className="h-11 w-11 shrink-0" disabled={agentBusy} onClick={() => {
+                  if (!window.confirm(`Delete “${agent.name}” and its existing briefs? To keep them, turn the agent off instead.`)) return;
+                  addAgent.reset();
+                  updateAgent.reset();
+                  removeAgent.mutate(agent.id);
+                }} title={`Delete ${agent.name}`} aria-label={`Delete ${agent.name}`}><Trash2 className="h-4 w-4 text-danger" /></Button>
+              </div>
+            ))}
+          </div>
+        )}
+        {(updateAgent.error || removeAgent.error) && <p role="alert" className="text-sm text-danger">{updateAgent.error?.message || removeAgent.error?.message}</p>}
       </Card>
-    </div>
-  );
-}
 
-function AgentRow({ agent, onToggle, onDelete }: { agent: ResearchAgent; onToggle: (enabled: boolean) => void; onDelete: () => void }) {
-  return (
-    <div className="flex items-start gap-3 py-3">
-      <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-primary" />
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2"><span className="font-medium">{agent.name}</span><Badge className="bg-muted text-muted-foreground">{agent.kind}</Badge></div>
-        <p className="mt-1 text-xs text-muted-foreground">{agent.prompt}</p>
-      </div>
-      <Switch checked={agent.enabled} onCheckedChange={onToggle} label={agent.enabled ? "On" : "Off"} className="shrink-0 text-xs" />
-      <Button size="icon" variant="ghost" onClick={onDelete} title={`Delete ${agent.name}`} aria-label={`Delete ${agent.name}`}><Trash2 className="h-4 w-4 text-danger" /></Button>
+      <Card className="min-w-0 p-4 sm:p-5">
+        <SectionHeader title="Names and tickers" subtitle="Track a person or company. Select a saved name to see its mentions." />
+        <form className="flex flex-col gap-2 sm:flex-row" onSubmit={(event) => {
+          event.preventDefault();
+          if (label.trim() && !addCoverage.isPending && !removeCoverage.isPending) addCoverage.mutate();
+        }}>
+          <Input className="h-11 min-w-0 text-base" maxLength={120} value={label} disabled={addCoverage.isPending} onChange={(event) => { setLabel(event.target.value); addCoverage.reset(); }} placeholder="e.g. NVIDIA or NVDA" aria-label="Name or ticker" />
+          <Select value={kind} disabled={addCoverage.isPending} onChange={(event) => setKind(event.target.value as "name" | "ticker")} className="h-11 sm:w-28 sm:shrink-0" aria-label="Coverage type">
+            <option value="name">Name</option><option value="ticker">Ticker</option>
+          </Select>
+          <Button className="h-11 shrink-0 whitespace-nowrap" type="submit" disabled={addCoverage.isPending || removeCoverage.isPending || !label.trim()}>
+            {addCoverage.isPending ? <Spinner /> : <Plus className="h-4 w-4" />} Add
+          </Button>
+        </form>
+        {addCoverage.isSuccess && <p role="status" className="mt-3 text-sm text-success">Tracking “{addCoverage.data.label}”.</p>}
+        {addCoverage.isError && <p role="alert" className="mt-3 text-sm text-danger">{addCoverage.error.message}</p>}
+        <div className="mt-4 flex flex-wrap gap-2">
+          {coverage.map((entry) => (
+            <span key={entry.id} className="inline-flex max-w-full items-center rounded-md border text-sm">
+              <Link to={`/dossiers/${encodeURIComponent(entry.label)}`} className="min-w-0 p-3 hover:text-primary hover:underline">{entry.label}</Link>
+              <button type="button" className="grid h-11 w-11 shrink-0 place-items-center text-muted-foreground hover:bg-accent hover:text-danger" disabled={removeCoverage.isPending || addCoverage.isPending} onClick={() => {
+                if (!window.confirm(`Remove “${entry.label}” and its existing briefs?`)) return;
+                addCoverage.reset();
+                removeCoverage.mutate(entry.id);
+              }} aria-label={`Remove ${entry.label}`} title={`Remove ${entry.label}`}>
+                <Trash2 className="h-4 w-4" />
+              </button>
+            </span>
+          ))}
+        </div>
+        {removeCoverage.isError && <p role="alert" className="text-sm text-danger">{removeCoverage.error.message}</p>}
+      </Card>
     </div>
   );
 }

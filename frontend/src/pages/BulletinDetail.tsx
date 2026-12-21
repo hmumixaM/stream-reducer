@@ -147,7 +147,9 @@ export function BulletinDetail() {
 
   const save = useMutation({
     mutationFn: () => api.addItems([bulletin.data!.source_url]),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ["bulletin"] }); qc.invalidateQueries({ queryKey: ["items"] }); },
+    onSuccess: () => {
+      for (const key of ["bulletin", "items", "browse"]) qc.invalidateQueries({ queryKey: [key] });
+    },
   });
   if (bulletin.isLoading) return <LoadingState label={zh ? "正在打开阅读稿…" : "Opening your reading edition…"} />;
   if (bulletin.isError || !bulletin.data) return <ErrorState message={zh ? "这篇简报暂时无法打开。" : "This bulletin could not be loaded."} onRetry={() => bulletin.refetch()} />;
@@ -157,7 +159,8 @@ export function BulletinDetail() {
   const editionPoints = edition ? richestPoints(editionStructured) : [];
   const editionOverview = typeof editionStructured.tldr === "string" ? editionStructured.tldr : "";
   const pageTitle = edition && typeof editionStructured.headline === "string" && editionStructured.headline ? editionStructured.headline : item.source_title;
-  const waitingEdition = lang != null && !edition && translation.data?.status !== "error";
+  const unavailableEdition = lang != null && !edition && translation.isError && !requestEdition.isPending;
+  const waitingEdition = lang != null && !edition && !unavailableEdition && translation.data?.status !== "error";
   const failedEdition = lang != null && translation.data?.status === "error";
   const glancePoints = edition ? editionPoints : lang == null ? item.key_point_details : item.bulletin_points;
   const glanceOverview = edition ? editionOverview : lang == null ? item.tldr : item.bulletin_overview;
@@ -187,17 +190,25 @@ export function BulletinDetail() {
   return <div className="reading-edition content-reader">
     <div className="reader-screen screen-only">
       <ReaderHeader title={pageTitle} source={item.author || item.channel?.title || item.platform} sourceUrl={item.source_url} sourceLink={item.channel ? `/channels/${item.channel.id}` : undefined} thumbnail={item.thumbnail} zh={zh} backTo={backTo} backState={navigation.backState}
-        meta={<><span>{dateLabel(item.published_at || item.created_at, zh)}</span><span>{readingMinutes(edition?.markdown || summaryText)} {zh ? "分钟阅读" : "min read"}</span><span>{item.platform}</span></>}
+        meta={<span>{readingMinutes(edition?.markdown || summaryText)} {zh ? "分钟阅读" : "min read"}</span>}
         actions={authed ? <Button variant="outline" className="min-h-11" disabled={item.saved || save.isPending} onClick={() => save.mutate()}>{item.saved ? <Check size={15} /> : <Bookmark size={15} />}{item.saved ? (zh ? "已加入知识库" : "In library") : (zh ? "加入知识库" : "Save to library")}</Button> : <Link to="/login" state={{ returnTo: location.pathname + location.search }} className="reader-control">{zh ? "登录后收藏" : "Sign in to save"}</Link>}
         more={<>
           <Select value={printFull ? "full" : "summary"} onChange={event => setPrintFull(event.target.value === "full")} aria-label={zh ? "PDF 内容" : "PDF contents"}><option value="summary">{zh ? "简报与精炼概括" : "Overview and summary"}</option><option value="full">{zh ? "包含完整笔记" : "Include full notes"}</option></Select>
-          <Button variant="outline" disabled={printing || waitingEdition || (!summary && !printFull)} onClick={exportPdf}><FileDown size={15} />{printing ? (zh ? "正在准备…" : "Preparing…") : (zh ? "导出 PDF" : "Export PDF")}</Button>
+          <Button variant="outline" disabled={printing || waitingEdition || (lang != null && !edition && printFull) || (!summary && !printFull)} onClick={exportPdf}><FileDown size={15} />{printing ? (zh ? "正在准备…" : "Preparing…") : (zh ? "导出 PDF" : "Export PDF")}</Button>
           <Link to={`/items/${item.id}?${new URLSearchParams({ ...Object.fromEntries(params), workspace: "1", from: backTo })}`} state={location.state} className="reader-control">{zh ? "笔记与管理" : "Notes & tools"}</Link>
         </>}
       />
       {(save.isError || printError) && <p role="alert" className="mb-4 text-sm text-danger">{save.isError ? String(save.error) : zh ? "内容尚未加载完毕，请稍后重试导出。" : "Content is still loading. Please try exporting again."}</p>}
       <ProgramInfo item={item} zh={zh} />
-      <ContentLanguageBar active={lang} translations={translations} authed={authed} zhUi={zh} nativeChinese={nativeChinese} nativeEnglish={nativeEnglish} busy={requestEdition.isPending} onSelect={setLang} onRequest={requestLanguage} />
+      <ContentLanguageBar active={lang} translations={translations} authed={authed} zhUi={zh} nativeChinese={nativeChinese} nativeEnglish={nativeEnglish} busy={requestEdition.isPending} onSelect={code => { requestEdition.reset(); setLang(code); }} onRequest={requestLanguage} />
+      {unavailableEdition && (
+        <p className="mb-3 text-sm text-danger" role="alert">
+          {zh ? "暂时无法打开这个语言版本。" : "This edition could not be loaded."}
+          <button className="reader-control" onClick={() => translation.refetch()}>{zh ? "重试" : "Retry"}</button>
+          <button className="reader-control" onClick={() => setLang(null)}>{zh ? "阅读原文版" : "Read original edition"}</button>
+        </p>
+      )}
+      {requestEdition.isError && !unavailableEdition && <p role="alert" className="mb-3 text-sm text-danger">{zh ? "翻译请求失败，请重新选择语言。" : "Translation request failed. Select the language to try again."}</p>}
       <ReaderTabs view={view} onChange={setView} zh={zh}>
         <div className="content-reader-grid">
           <div className="content-reader-body">
@@ -211,8 +222,8 @@ export function BulletinDetail() {
                 <button className="reader-control" aria-pressed={!fullNotes} onClick={() => setFullNotes(false)}>{zh ? "精炼概括" : "Concise summary"}</button>
                 <button className="reader-control" aria-pressed={fullNotes} onClick={() => setFullNotes(true)}>{zh ? "完整笔记" : "Full notes"}</button>
               </div>
-              {!fullNotes && (summary ? <SummaryBody summary={summary} source={item.source_url} zh={zh || chineseBrief} /> : <div className="reader-preparing" role="status"><BookOpen size={18} /><div><p>{preparing ? (zh ? "正在整理精炼概括…" : "Preparing the concise summary…") : (zh ? "精炼概括暂未就绪" : "The concise summary is not ready yet")}</p><p className="mt-2 text-sm">{zh ? "可先阅读概览或完整笔记。" : "You can read the overview or full notes."}</p>{!preparing && authed && <Button variant="outline" className="mt-3" onClick={() => preparation.mutate({ id: itemId, lang: briefLang })}>{zh ? "重试" : "Retry summary"}</Button>}</div></div>)}
-              {fullNotes && (waitingEdition || failedEdition ? <div className="reader-preparing" role="status"><div><p>{failedEdition ? (zh ? "翻译失败。" : "Translation failed.") : (zh ? "完整笔记翻译中…" : "Preparing the full notes…")}</p>{failedEdition && authed && <Button className="mt-3" variant="outline" onClick={() => requestEdition.mutate(lang!)}>{zh ? "重试" : "Retry"}</Button>}</div></div> : <Suspense fallback={<LoadingState />}>{authed && !edition ? <MediaSummaryNotes itemId={itemId} markdown={notesMarkdown} /> : <FullMarkdown markdown={notesMarkdown} highlights={[]} source="summary" readOnly onCreate={noOp} onUpdateNote={noOp} onDelete={noOp} className="prose-sr reader-prose" />}</Suspense>)}
+              {!fullNotes && (summary ? <SummaryBody summary={summary} source={item.source_url} zh={zh || chineseBrief} /> : <div className="reader-preparing" role="status"><BookOpen size={18} /><div><p>{preparing ? (zh ? "正在整理精炼概括…" : "Preparing the concise summary…") : (zh ? "精炼概括暂未就绪" : "The concise summary is not ready yet")}</p><button className="reader-control mt-2 text-primary" onClick={() => setView("overview")}>{zh ? "先读概览" : "Read overview"}</button><button className="reader-control mt-2 text-primary" onClick={() => setFullNotes(true)}>{zh ? "查看完整笔记" : "Open full notes"}</button>{!preparing && authed && <Button variant="outline" className="mt-3" onClick={() => preparation.mutate({ id: itemId, lang: briefLang })}>{zh ? "重试" : "Retry summary"}</Button>}</div></div>)}
+              {fullNotes && !unavailableEdition && (waitingEdition || failedEdition ? <div className="reader-preparing" role="status"><div><p>{failedEdition ? (zh ? "翻译失败。" : "Translation failed.") : (zh ? "完整笔记翻译中…" : "Preparing the full notes…")}</p>{failedEdition && authed && <Button className="mt-3" variant="outline" onClick={() => requestEdition.mutate(lang!)}>{zh ? "重试" : "Retry"}</Button>}</div></div> : <Suspense fallback={<LoadingState />}>{authed && !edition ? <MediaSummaryNotes itemId={itemId} markdown={notesMarkdown} /> : <FullMarkdown markdown={notesMarkdown} highlights={[]} source="summary" readOnly onCreate={noOp} onUpdateNote={noOp} onDelete={noOp} className="prose-sr reader-prose" />}</Suspense>)}
             </>}
             {view === "sources" && <>
               <section className="reader-section !pt-0"><h2>{zh ? "原始来源" : "Original source"}</h2><p className="reader-prose mt-3">{item.background}</p><a href={item.source_url} target="_blank" rel="noreferrer" className="reader-control mt-2">{zh ? "打开原始来源" : "Open original source"}<ArrowUpRight size={14} /></a></section>
