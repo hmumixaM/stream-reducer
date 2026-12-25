@@ -1,3 +1,4 @@
+import { textSearch } from "./textSearch";
 import type { Env } from "../env";
 import type { RssBody, RssEdition } from "./rss";
 export interface PublicArticle {
@@ -70,10 +71,11 @@ export async function publicArticleList(
   offset = 0,
   limit = 24,
 ) {
+  const search = q ? textSearch(q, "a.title", "a.author") : null;
   return env.DB.prepare(
-    `SELECT a.id,a.url,a.title,a.author,a.published_at FROM rss_article a WHERE ${ARTICLE_ELIGIBLE} ${q ? "AND (a.title LIKE ? OR a.author LIKE ?)" : ""} ORDER BY a.published_at DESC,a.id DESC LIMIT ? OFFSET ?`,
+    `SELECT a.id,a.url,a.title,a.author,a.published_at FROM rss_article a WHERE ${ARTICLE_ELIGIBLE} ${search ? `AND ${search.sql}` : ""} ORDER BY a.published_at DESC,a.id DESC LIMIT ? OFFSET ?`,
   )
-    .bind(...(q ? [`%${q}%`, `%${q}%`] : []), limit, offset)
+    .bind(...(search?.binds ?? []), limit, offset)
     .all<{
       id: number;
       url: string;

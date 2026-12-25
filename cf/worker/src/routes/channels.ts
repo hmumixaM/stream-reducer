@@ -1,3 +1,4 @@
+import { textSearch } from "../lib/textSearch";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { AppContext } from "../auth";
@@ -209,8 +210,9 @@ channelRoutes.get("/", async (c) => {
   const where: string[] = [];
   const binds: unknown[] = [userId];
   if (query) {
-    where.push("COALESCE(f.title, ch.title, ch.feed_url) LIKE ?");
-    binds.push(`%${query}%`);
+    const search = textSearch(query, "COALESCE(f.title, ch.title, ch.feed_url)");
+    where.push(search.sql);
+    binds.push(...search.binds);
   }
   if (platform) {
     where.push("ch.platform = ?");

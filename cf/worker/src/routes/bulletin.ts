@@ -1,3 +1,4 @@
+import { textSearch } from "../lib/textSearch";
 import {
   rssBulletins,
   feedCursorFilter,
@@ -83,9 +84,9 @@ bulletinRoutes.get("/feed", requireAuth, async (c) => {
   const binds: unknown[] = [user.id, user.preferred_language || "auto", user.id, user.id, ...after.binds];
   let filters = after.sql;
   if (params.q?.trim()) {
-    filters += " AND (i.title LIKE ? OR i.headline LIKE ? OR i.author LIKE ?)";
-    const q = `%${params.q.trim().slice(0, 200)}%`;
-    binds.push(q, q, q);
+    const search = textSearch(params.q.trim().slice(0, 200), "i.title", "i.headline", "i.author");
+    filters += ` AND ${search.sql}`;
+    binds.push(...search.binds);
   }
   if (params.platform) {
     filters += " AND i.platform=?";

@@ -333,13 +333,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != "HEAD":
+            self.wfile.write(data)
 
     def dispatch(self):
         try:
+            # Only the empty root liveness probe is public. /health and jobs require auth.
+            if self.command == "HEAD" and self.path == "/":
+                self.send_response(204)
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
             if not hmac.compare_digest(self.headers.get("Authorization", ""), f"Bearer {TOKEN}"):
                 raise Rejected(401, "unauthorized")
-            if self.command == "GET" and self.path == "/health":
+            read = self.command in ("GET", "HEAD")
+            if read and self.path == "/health":
                 return self.reply(200, {"status": "ok", "version": 1})
             # Never hold the state lock during network I/O. In particular, a
             # partial/slow upload must not block progress polls or the encoders.
@@ -357,7 +365,7 @@ class Handler(BaseHTTPRequestHandler):
             folder, action = ROOT / match[1], match[2]
             with LOCK:
                 load(folder)
-            if self.command == "GET" and action is None:
+            if read and action is None:
                 with LOCK:
                     result = status(folder)
                 return self.reply(200, result)
@@ -371,7 +379,7 @@ class Handler(BaseHTTPRequestHandler):
                 with LOCK:
                     result = submit(folder)
                 return self.reply(200, result)
-            if self.command == "GET" and action and action.startswith("chunk_"):
+            if read and action and action.startswith("chunk_"):
                 with LOCK:
                     job = load(folder)
                     if job["status"] != "done" or action not in {c["name"] for c in job["chunks"]}:
@@ -386,7 +394,8 @@ class Handler(BaseHTTPRequestHandler):
                     self.send_header("Content-Length", str(size))
                     self.send_header("Cache-Control", "no-store")
                     self.end_headers()
-                    shutil.copyfileobj(stream, self.wfile, 65536)
+                    if self.command != "HEAD":
+                        shutil.copyfileobj(stream, self.wfile, 65536)
                 return
             raise Rejected(405, "method not allowed")
         except Rejected as exc:
@@ -399,6 +408,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(500, {"error": "audio service error"})
 
     do_GET = dispatch
+    do_HEAD = dispatch
     do_POST = dispatch
     do_PUT = dispatch
 

@@ -1,3 +1,4 @@
+import { textSearch } from "./textSearch";
 import { publicCollectionsPage, collectionSitemap } from "./seoCollections";
 import {
   languagePlan,
@@ -363,6 +364,7 @@ export async function publicPage(env: Env, url: URL): Promise<SeoPage> {
   }
   if (url.pathname === "/" || url.pathname === "/browse") {
     const q = url.searchParams.get("q")?.trim().slice(0, 200) || "";
+    const search = q ? textSearch(q, "i.title", "i.headline", "i.subhead", "i.author") : null;
     const offset = Math.max(
       0,
       Math.min(
@@ -371,10 +373,10 @@ export async function publicPage(env: Env, url: URL): Promise<SeoPage> {
       ),
     );
     const rows = await env.DB.prepare(
-      `SELECT i.id, i.title, i.headline, i.subhead, i.author, i.platform, i.view_count, substr(s.markdown,1,500) AS markdown FROM item i JOIN summary s INDEXED BY ix_summary_public_item ON s.item_id=i.id WHERE ${ELIGIBLE} ${url.pathname === "/" ? `AND i.id IN (${POPULAR_POOL_SQL})` : ""} ${q ? "AND (i.title LIKE ? OR i.headline LIKE ? OR i.subhead LIKE ? OR i.author LIKE ?)" : ""} ORDER BY ${url.pathname === "/" ? "RANDOM()" : "i.completed_at DESC, i.id DESC"} LIMIT ? OFFSET ?`,
+      `SELECT i.id, i.title, i.headline, i.subhead, i.author, i.platform, i.view_count, substr(s.markdown,1,500) AS markdown FROM item i JOIN summary s INDEXED BY ix_summary_public_item ON s.item_id=i.id WHERE ${ELIGIBLE} ${url.pathname === "/" ? `AND i.id IN (${POPULAR_POOL_SQL})` : ""} ${search ? `AND ${search.sql}` : ""} ORDER BY ${url.pathname === "/" ? "RANDOM()" : "i.completed_at DESC, i.id DESC"} LIMIT ? OFFSET ?`,
     )
       .bind(
-        ...(q ? Array(4).fill(`%${q}%`) : []),
+        ...(search?.binds ?? []),
         url.pathname === "/" ? 8 : 24,
         offset,
       )
@@ -442,7 +444,57 @@ function languageNavigation(alternates?: { lang: string; url: string }[]) {
 export function pageHead(page: SeoPage) {
   return `<meta name="stream-reducer-seo" content="1"><title>${escapeHtml(page.title)}</title><meta name="description" content="${escapeHtml(page.description)}"><meta name="robots" content="${page.index ? "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" : "noindex, follow"}"><link rel="canonical" href="${escapeHtml(page.canonical)}">${(page.alternates || []).map((a) => `<link rel="alternate" hreflang="${escapeHtml(a.lang)}" href="${escapeHtml(a.url)}">`).join("")}<meta property="og:site_name" content="Stream Reducer"><meta property="og:type" content="${page.schema && (page.schema as Record<string, unknown>)["@type"] === "Article" ? "article" : "website"}"><meta property="og:title" content="${escapeHtml(page.title)}"><meta property="og:description" content="${escapeHtml(page.description)}"><meta property="og:url" content="${escapeHtml(page.canonical)}"><meta name="twitter:card" content="${page.image ? "summary_large_image" : "summary"}">${page.image ? `<meta property="og:image" content="${escapeHtml(page.image)}">` : ""}${page.schema ? `<script id="seo-schema" type="application/ld+json">${jsonLd(page.schema)}</script>` : ""}`;
 }
-export async function serveSeo(request: Request, env: Env): Promise<Response> {
+// Share only the XML string between concurrent requests in one isolate.
+// Cloudflare Response streams are owned by the request that created them.
+const sitemapFills = new Map<string, Promise<string | null>>();
+
+function xmlResponse(xml: string | null): Response {
+  if (xml === null) return new Response("Not found", { status: 404 });
+  return new Response(xml, {
+    headers: {
+      "content-type": "application/xml; charset=utf-8",
+      "cache-control": "public, max-age=900",
+    },
+  });
+}
+
+async function cachedSitemap(
+  url: URL,
+  ctx: Pick<ExecutionContext, "waitUntil"> | undefined,
+  render: () => Promise<string | null>,
+): Promise<Response> {
+  // Only public, path-defined XML uses this cache. Editions are listed in
+  // the document itself, regardless of cookies or query parameters.
+  if (typeof caches === "undefined" || url.origin !== ORIGIN)
+    return xmlResponse(await render());
+  const cache = caches.default;
+  const key = ORIGIN + url.pathname.replace(/-0+(\d+\.xml)$/, "-$1");
+  const hit = await cache.match(key).catch(() => undefined);
+  if (hit?.status === 200 && hit.headers.get("content-type")?.startsWith("application/xml"))
+    return hit;
+  let fill = sitemapFills.get(key);
+  if (!fill) {
+    fill = render()
+      .then(async (xml) => {
+        if (xml !== null)
+          await cache.put(key, xmlResponse(xml)).catch(() => {
+            console.warn("sitemap_cache_write_failed", { path: url.pathname });
+          });
+        return xml;
+      })
+      .finally(() => sitemapFills.delete(key));
+    sitemapFills.set(key, fill);
+    // A disconnected crawler must not abandon a fill another request awaits.
+    ctx?.waitUntil(fill.catch(() => undefined)); // The request below propagates errors.
+  }
+  return xmlResponse(await fill);
+}
+
+export async function serveSeo(
+  request: Request,
+  env: Env,
+  ctx?: Pick<ExecutionContext, "waitUntil">,
+): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/llms.txt") {
     return new Response(
@@ -479,21 +531,14 @@ export async function serveSeo(request: Request, env: Env): Promise<Response> {
         },
       },
     );
-  if (
+  const isSitemap =
     url.pathname === "/sitemap.xml" ||
     url.pathname === "/sitemaps/collections.xml" ||
-    /^\/sitemaps\/(?:items|articles)-\d+\.xml$/.test(url.pathname)
-  ) {
-    const headers = {
-      "content-type": "application/xml; charset=utf-8",
-      "cache-control": "public, max-age=900",
-    };
+    /^\/sitemaps\/(?:items|articles)-\d+\.xml$/.test(url.pathname);
+  if (isSitemap) return cachedSitemap(url, ctx, async () => {
     if (url.pathname === "/sitemaps/collections.xml") {
       const paths = await collectionSitemap(env);
-      return new Response(
-        `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${paths.map((p) => `<url><loc>${escapeHtml(ORIGIN + p)}</loc></url>`).join("")}</urlset>`,
-        { headers },
-      );
+      return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${paths.map((p) => `<url><loc>${escapeHtml(ORIGIN + p)}</loc></url>`).join("")}</urlset>`;
     }
     if (url.pathname === "/sitemap.xml") {
       const count = await env.DB.prepare(
@@ -504,54 +549,60 @@ export async function serveSeo(request: Request, env: Env): Promise<Response> {
       ).first<{ total: number }>();
       const articlePages = Math.ceil((articleCount?.total || 0) / PAGE_SIZE);
       const pages = Math.max(1, Math.ceil((count?.total || 0) / PAGE_SIZE));
-      return new Response(
-        `<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Array.from({ length: pages }, (_, i) => `<sitemap><loc>${ORIGIN}/sitemaps/items-${i + 1}.xml</loc></sitemap>`).join("")}${Array.from({ length: articlePages }, (_, i) => `<sitemap><loc>${ORIGIN}/sitemaps/articles-${i + 1}.xml</loc></sitemap>`).join("")}<sitemap><loc>${ORIGIN}/sitemaps/collections.xml</loc></sitemap></sitemapindex>`,
-        { headers },
-      );
+      return `<?xml version="1.0" encoding="UTF-8"?><sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${Array.from({ length: pages }, (_, i) => `<sitemap><loc>${ORIGIN}/sitemaps/items-${i + 1}.xml</loc></sitemap>`).join("")}${Array.from({ length: articlePages }, (_, i) => `<sitemap><loc>${ORIGIN}/sitemaps/articles-${i + 1}.xml</loc></sitemap>`).join("")}<sitemap><loc>${ORIGIN}/sitemaps/collections.xml</loc></sitemap></sitemapindex>`;
     }
     const articles = url.pathname.includes("/articles-");
     const page = Number(url.pathname.match(/(?:items|articles)-(\d+)/)![1]);
     if (!Number.isSafeInteger(page) || page < 1 || page > 10000)
-      return new Response("Not found", { status: 404 });
+      return null;
     const rows = await env.DB.prepare(
       articles
         ? `SELECT a.id FROM rss_article a WHERE ${ARTICLE_ELIGIBLE} ORDER BY a.id LIMIT ? OFFSET ?`
-        : `SELECT i.id,i.thumbnail,i.title FROM item i JOIN summary s INDEXED BY ix_summary_public_item ON s.item_id=i.id WHERE ${ELIGIBLE} ORDER BY i.id LIMIT ? OFFSET ?`,
+        : `SELECT i.id,i.thumbnail FROM item i JOIN summary s INDEXED BY ix_summary_public_item ON s.item_id=i.id WHERE ${ELIGIBLE} ORDER BY i.id LIMIT ? OFFSET ?`,
     )
       .bind(PAGE_SIZE, (page - 1) * PAGE_SIZE)
-      .all<{ id: number; thumbnail?: string; title?: string }>();
+      .all<{ id: number; thumbnail?: string }>();
     if (page > 1 && !rows.results.length)
-      return new Response("Not found", { status: 404 });
+      return null;
     const localized: string[] = [];
     if (rows.results.length) {
       const ids = JSON.stringify(rows.results.map((r) => r.id));
       if (!articles) {
-        const variants = await env.DB.prepare(
-          `SELECT t.item_id,t.lang,substr(s.markdown,1,3000) source_sample,tr.language source_language,
-          EXISTS(SELECT 1 FROM item_translation en WHERE en.item_id=t.item_id AND en.lang='en' AND en.status='done' AND length(trim(en.markdown))>0) has_english FROM item_translation t
-          JOIN item i ON i.id=t.item_id JOIN summary s ON s.item_id=i.id
-          LEFT JOIN transcript tr ON tr.item_id=i.id
-          WHERE t.item_id IN (SELECT value FROM json_each(?)) AND t.status='done' AND length(trim(t.markdown))>0 AND ${ELIGIBLE}`,
+        // The page query already selected eligible IDs. Read metadata first
+        // so known source languages need neither transcript nor summary bodies.
+        const { results: variants } = await env.DB.prepare(
+          `SELECT t.item_id,t.lang,tr.language FROM item_translation t
+          LEFT JOIN transcript tr INDEXED BY ix_transcript_item_language ON tr.item_id=t.item_id
+          WHERE t.item_id IN (SELECT value FROM json_each(?)) AND t.status='done' AND length(trim(t.markdown))>0`,
         )
           .bind(ids)
-          .all<{
-            item_id: number;
-            lang: string;
-            source_sample: string;
-            source_language: string | null;
-            has_english: number;
-          }>();
-        for (const t of variants.results) {
-          const language = publicLanguage(t.lang);
-          if (
-            language &&
-            language !==
-              sourceLanguage(
-                t.source_sample,
-                t.source_language,
-                t.has_english ? ["en"] : [],
-              )
+          .all<{ item_id: number; lang: string; language: string | null }>();
+        const sources = new Map<number, SourceLanguage>();
+        const missing = new Set<number>();
+        const english = new Set<number>();
+        for (const t of variants) {
+          if (!publicLanguage(t.lang)) continue;
+          const hint = publicLanguage(t.language);
+          if (hint) sources.set(t.item_id, hint);
+          else missing.add(t.item_id);
+          if (t.lang === "en") english.add(t.item_id);
+        }
+        if (missing.size) {
+          const { results } = await env.DB.prepare(
+            `SELECT item_id,substr(markdown,1,3000) sample FROM summary
+            WHERE item_id IN (SELECT value FROM json_each(?))`,
           )
+            .bind(JSON.stringify([...missing]))
+            .all<{ item_id: number; sample: string }>();
+          for (const row of results)
+            sources.set(
+              row.item_id,
+              sourceLanguage(row.sample, null, english.has(row.item_id) ? ["en"] : []),
+            );
+        }
+        for (const t of variants) {
+          const language = publicLanguage(t.lang);
+          if (language && language !== sources.get(t.item_id))
             localized.push(`/items/${t.item_id}?lang=${language}`);
         }
       } else {
@@ -601,19 +652,16 @@ export async function serveSeo(request: Request, env: Env): Promise<Response> {
       ),
       ...new Set(localized),
     ];
-    return new Response(
-      `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">${paths
-        .map((path) => {
-          const entry = !articles
-            ? rows.results.find((i) => path === `/items/${i.id}`)
-            : undefined;
-          const image = safeImage(entry?.thumbnail || null);
-          return `<url><loc>${escapeHtml(ORIGIN + path)}</loc>${image ? `<image:image><image:loc>${escapeHtml(image)}</image:loc></image:image>` : ""}</url>`;
-        })
-        .join("")}</urlset>`,
-      { headers },
+    const thumbnails = new Map(
+      rows.results.map((r) => [`/items/${r.id}`, r.thumbnail]),
     );
-  }
+    return `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">${paths
+      .map((path) => {
+        const image = safeImage(thumbnails.get(path) || null);
+        return `<url><loc>${escapeHtml(ORIGIN + path)}</loc>${image ? `<image:image><image:loc>${escapeHtml(image)}</image:loc></image:image>` : ""}</url>`;
+      })
+      .join("")}</urlset>`;
+  });
   const page = await publicPage(env, url);
   const asset = await env.ASSETS.fetch(new Request(new URL("/", request.url)));
   // Serve the same public content to every user-agent, before React starts.

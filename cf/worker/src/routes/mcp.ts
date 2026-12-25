@@ -1,3 +1,4 @@
+import { textSearch } from "../lib/textSearch";
 import { chunkReader } from "../lib/contentStorage";
 import { createMcpHandler } from "agents/mcp";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -208,8 +209,9 @@ function buildServer(env: Env, userId: number): McpServer {
         binds.push(platform);
       }
       if (query) {
-        where.push("item.title LIKE ?");
-        binds.push(`%${query}%`);
+        const search = textSearch(query, "item.title");
+        where.push(search.sql);
+        binds.push(...search.binds);
       }
       const safeLimit = Math.min(Math.max(limit, 1), 100);
       const rows = await all<ItemRow>(

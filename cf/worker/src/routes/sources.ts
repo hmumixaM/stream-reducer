@@ -5,6 +5,7 @@ import { all } from "../db";
 import { deriveChannelIdentity, resolveChannelIdentity, upsertChannel } from "../lib/channels";
 import { followRss, rssCall, type RssSource } from "../lib/rss";
 import { readJson } from "../lib/request";
+import { logRequestFailure } from "../lib/requestErrors";
 import { followKnownChannel } from "./channels";
 import {
   discoverSources, displayPlatform, feedUrl, PROVIDERS, SOURCE_PLATFORMS, sourceAliases,
@@ -13,9 +14,9 @@ import {
 
 export const sourceRoutes = new Hono<AppContext>();
 sourceRoutes.onError((error, c) => {
+  logRequestFailure(c, error, error instanceof HTTPException ? error.status : 502, "source_request");
   if (error instanceof HTTPException) return c.json({ error: error.message }, error.status);
   // Do not expose upstream responses or credentials in user-facing errors.
-  console.warn("source_request_failed", { path: c.req.path });
   return c.json({ error: "来源暂时不可用，请重试或通过链接添加" }, 502);
 });
 
@@ -98,6 +99,7 @@ sourceRoutes.get("/search", async c => {
     const rows = (await discoverSources(c.env, provider as DiscoveryProvider, q)).filter(r => !platform || r.platform === platform || (platform === "article" && r.kind === "article")).slice(0, 10);
     return c.json({ results: hydrateSources(rows, await matchingCatalog(c, user!.id, rows)), next_offset: null });
   } catch (error) {
+    logRequestFailure(c, error, 502, "source_search");
     return c.json({ error: error instanceof Error ? error.message : "搜索暂时不可用" }, 502);
   }
 });
@@ -164,8 +166,8 @@ sourceRoutes.post("/follow", requireAuth, async c => {
     }
     return c.json({ ...result, following: true });
   } catch (error) {
-    console.warn("source_follow_failed", { provider: result.provider, kind: result.kind });
     if (error instanceof HTTPException) throw error;
+    logRequestFailure(c, error, 502, "source_follow");
     return c.json({ error: "关注未完成，请重试；节目来源需要可访问的公开 feed" }, 502);
   }
 });

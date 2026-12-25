@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach } from "vitest";
+import { describe, it, expect, afterEach, vi } from "vitest";
 import { database } from "./sqlite.mjs";
 import { publicPage, pageHead, serveSeo } from "../src/lib/seo";
 import { publicArticlesRoutes } from "../src/routes/publicArticles";
@@ -616,5 +616,56 @@ describe("complete public HTML and article access", () => {
       .map((r) => r.item_id);
     expect(eligible).not.toContain(1);
     expect(eligible).toContain(80);
+  });
+});
+
+describe("public sitemap generation", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("shares public XML across concurrent misses and later hits without caching failures", async () => {
+    const s = setup();
+    s.item(1, "2026-10-01");
+    const entries = new Map();
+    vi.stubGlobal("caches", {
+      default: {
+        async match(key) { return entries.get(key)?.clone(); },
+        async put(key, value) { entries.set(key, value); },
+      },
+    });
+    const request = (file) =>
+      serveSeo(new Request("https://reducer.xgoose.org/sitemaps/" + file), s.env);
+    const queries = vi.spyOn(s.DB, "prepare");
+    queries.mockImplementationOnce(() => { throw new Error("D1 unavailable"); });
+    await expect(request("items-1.xml")).rejects.toThrow("D1 unavailable");
+    expect((await request("items-2.xml")).status).toBe(404);
+    expect(entries.size).toBe(0);
+
+    queries.mockClear();
+    const [a, b] = await Promise.all([
+      request("items-1.xml"), request("items-1.xml?lang=zh"),
+    ]);
+    expect(a.headers.get("cache-control")).toContain("max-age=900");
+    const xml = await a.text();
+    expect(xml).toContain("/items/1</loc>");
+    expect(await b.text()).toBe(xml);
+    expect(await (await request("items-1.xml")).text()).toBe(xml);
+    expect(queries.mock.calls.filter(([sql]) => sql.includes("OFFSET"))).toHaveLength(1);
+    expect(await (await request("articles-1.xml")).text()).not.toContain("/items/1");
+  });
+
+  it("uses only the first 60 eligible items to advertise a Chinese collection", async () => {
+    const s = setup();
+    for (let id = 1; id <= 61; id++) s.item(id, "2026-10-01");
+    s.db.exec(`
+      INSERT INTO collection(id,slug,title) VALUES(1,'talks','Talks');
+      INSERT INTO collection_item(collection_id,item_id,position) SELECT 1,id,id FROM item;
+      INSERT INTO item_translation(item_id,lang,status,markdown) VALUES(61,'zh','done','中文');
+    `);
+    const read = async () => (await serveSeo(
+      new Request("https://reducer.xgoose.org/sitemaps/collections.xml"), s.env,
+    )).text();
+    expect(await read()).not.toContain("/collections/talks?lang=zh");
+    s.db.exec("UPDATE item SET status='excluded' WHERE id=1");
+    expect(await read()).toContain("/collections/talks?lang=zh");
   });
 });

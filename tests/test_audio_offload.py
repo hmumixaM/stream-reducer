@@ -64,6 +64,20 @@ def test_auth_and_path_boundary(api):
     )
 
 
+def test_head_probe_and_auth(api):
+    # HTTP clients silently discard HEAD bodies. Check the actual bytes on the wire.
+    address = api.base_url
+    for path, status in [("/", 204), ("/health", 401), ("/jobs/" + "a" * 64, 401)]:
+        with socket.create_connection((address.host, address.port), timeout=2) as sock:
+            sock.sendall(f"HEAD {path} HTTP/1.0\r\nHost: localhost\r\n\r\n".encode())
+            with sock.makefile("rb") as stream:
+                headers, body = stream.read().split(b"\r\n\r\n", 1)
+        assert int(headers.split()[1]) == status
+        assert b"Cache-Control: no-store" in headers
+        assert body == b""
+    assert api.head("/health").headers["content-length"] == str(len(api.get("/health").content))
+
+
 def test_resume_integrity_and_restart(api):
     data = b"valid input"
     job = register(api, data)
@@ -103,7 +117,9 @@ def test_real_transcode_and_download(api, tmp_path):
     assert len(result["chunks"]) == 3
     assert abs(sum(c["duration_s"] for c in result["chunks"]) - 65) < 1
     for chunk in result["chunks"]:
-        audio = api.get(path + "/" + chunk["name"]).content
+        url = path + "/" + chunk["name"]
+        audio = api.get(url).content
+        assert api.head(url).headers["content-length"] == str(len(audio))
         assert hashlib.sha256(audio).hexdigest() == chunk["sha256"]
     assert api.get(path + "/chunk_9999.mp3").status_code == 404
 

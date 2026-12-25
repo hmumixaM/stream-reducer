@@ -1,3 +1,4 @@
+import { textSearch } from "../lib/textSearch";
 import { loadTranscript } from "../lib/contentStorage";
 import { POPULAR_POOL_SQL } from "../lib/popularPicks";
 import { Hono } from "hono";
@@ -43,8 +44,9 @@ itemsRoutes.get("/", async (c) => {
     binds.push(u.platform);
   }
   if (u.q) {
-    where.push("(item.title LIKE ? OR item.headline LIKE ? OR item.subhead LIKE ? OR item.author LIKE ?)");
-    binds.push(...Array(4).fill(`%${u.q}%`));
+    const search = textSearch(u.q, "item.title", "item.headline", "item.subhead", "item.author");
+    where.push(search.sql);
+    binds.push(...search.binds);
   }
   const popularRandom = u.sort === "popular_random";
   if (popularRandom) where.push(`item.id IN (${POPULAR_POOL_SQL})`);
@@ -119,8 +121,9 @@ itemsRoutes.get("/library", requireAuth, async (c) => {
     binds.push(u.status);
   }
   if (u.q) {
-    where.push("item.title LIKE ?");
-    binds.push(`%${u.q}%`);
+    const search = textSearch(u.q, "item.title");
+    where.push(search.sql);
+    binds.push(...search.binds);
   }
   const sortCol = sortColumn(LIBRARY_SORT_COLUMNS, u.sort, "added");
   const order = sortOrder(u.order);

@@ -1,3 +1,4 @@
+import { textSearch } from "./textSearch";
 import type { Env } from "../env";
 import type { RssEdition } from "./rss";
 
@@ -42,10 +43,13 @@ export async function rssBulletins(
     args.push(id);
   }
   if (params.q?.trim()) {
-    filters +=
-      " AND (a.title LIKE ? OR a.author LIKE ? OR s.title LIKE ? OR json_extract(COALESCE(p.content,o.content),'$.headline') LIKE ?)";
-    const q = `%${params.q.trim().slice(0, 200)}%`;
-    args.push(q, q, q, q);
+    const search = textSearch(
+      params.q.trim().slice(0, 200),
+      "a.title", "a.author", "s.title",
+      "json_extract(COALESCE(p.content,o.content),'$.headline')",
+    );
+    filters += ` AND ${search.sql}`;
+    args.push(...search.binds);
   }
   const rows = await env.DB.prepare(
     `SELECT a.id,a.title,a.author,a.url,a.published_at,a.created_at,${sort} sort_date,

@@ -5,6 +5,7 @@ import { substackRoutes } from "./routes/substack";
 import { wakeRss, drainRss, pollRss, type RssMessage } from "./lib/rss";
 export { RssContainer } from "./lib/rss";
 import { Hono } from "hono";
+import { handleRequestError } from "./lib/requestErrors";
 import type { Env, PipelineMessage } from "./env";
 import type { AppContext } from "./auth";
 import OAuthProvider from "@cloudflare/workers-oauth-provider";
@@ -37,6 +38,7 @@ import { refreshBilibiliCookie } from "./lib/biliRefresh";
 export { PipelineContainer } from "./pipeline/container";
 
 const app = new Hono<AppContext>();
+app.onError(handleRequestError);
 
 // Public pages load JSON during React rendering. Crawlers may fetch those
 // resources, but the API documents themselves should never be search results.
@@ -87,7 +89,7 @@ app.get("/media/*", async (c) => {
   return new Response(object.body, { headers });
 });
 for (const path of ["/", "/browse", "/collections", "/collections/:slug", "/articles", "/rss/articles/:id", "/items/:id", "/bulletin/:id", "/robots.txt", "/llms.txt", "/sitemap.xml", "/sitemaps/:file"]) {
-  app.get(path, (c) => serveSeo(c.req.raw, c.env));
+  app.get(path, (c) => serveSeo(c.req.raw, c.env, c.executionCtx));
 }
 // Anything else: serve the built SPA (assets binding handles SPA fallback).
 app.all("*", (c) => c.env.ASSETS.fetch(c.req.raw));
